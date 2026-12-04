@@ -153,7 +153,7 @@ class MainActivity :
                     LinearLayout.VERTICAL
 
                 setBackgroundResource(
-                    R.drawable.background_pastel
+                    R.drawable.central_emails_background
                 )
 
                 setOnApplyWindowInsetsListener {
