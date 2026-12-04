@@ -439,11 +439,27 @@ class Caixa6App : Application(), Configuration.Provider {
                             sender: WebExtension.MessageSender
                         ): GeckoResult<Any>? {
 
+                            if (nativeApp == "sapoMonitor" && message is JSONObject &&
+                                message.optString("type") == "sapo_known") {
+                                val ids = message.optJSONArray("knownIds")
+                                if (ids != null) handler.post {
+                                    val prefs = getSharedPreferences("central-emails", MODE_PRIVATE)
+                                    val key = "sapo_seen_v0911_$accountId"
+                                    val seen = prefs.getStringSet(key, emptySet())!!.toMutableSet()
+                                    for (i in 0 until ids.length()) {
+                                        val id = ids.optString(i)
+                                        if (id.startsWith("mid:")) seen.add(id)
+                                    }
+                                    prefs.edit().putStringSet(key, seen.toSet()).commit()
+                                }
+                                return null
+                            }
+
                             if (
                                 nativeApp == "sapoMonitor" &&
                                 message is JSONObject &&
                                 message.optString("type") == "sapo_state" &&
-                                message.optString("folder") == "INBOX" &&
+                                message.optString("folder") in setOf("INBOX", "SPAM") &&
                                 message.has("unread") &&
                                 !message.isNull("unread")
                             ) {
@@ -490,7 +506,12 @@ class Caixa6App : Application(), Configuration.Provider {
                                         updateSapoUnread(
                                             accountId,
                                             unread,
-                                            unreadIds
+                                            unreadIds,
+                                            message.optString("folder"),
+                                            message.optBoolean("suppress"),
+                                            message.optJSONArray("knownIds")?.let { known ->
+                                                (0 until known.length()).map { known.optString(it) }.toSet()
+                                            } ?: emptySet()
                                         )
                                     }
                                 }
@@ -513,160 +534,33 @@ class Caixa6App : Application(), Configuration.Provider {
     private fun updateSapoUnread(
         accountId: String,
         newCount: Int,
-        unreadIds: Set<String> = emptySet()
+        unreadIds: Set<String> = emptySet(),
+        folder: String = "INBOX",
+        suppress: Boolean = false,
+        knownIds: Set<String> = emptySet()
     ) {
-        val prefs =
-            getSharedPreferences(
-                "central-emails",
-                MODE_PRIVATE
-            )
-
-        val baselineKey =
-            "baseline_inbox_unread_v4_$accountId"
-
-        val notifiedIdsKey =
-            "sapo_notified_ids_v1_$accountId"
-
-        val hadBaseline =
-            prefs.getBoolean(
-                baselineKey,
-                false
-            )
-
-        val oldCount =
-            unreadCounts[
-                accountId
-            ] ?: 0
-
-        unreadCounts[
-            accountId
-        ] =
-            newCount
-
-        saveUnread(
-            accountId,
-            newCount
-        )
-
-        notifyUnreadListeners(
-            accountId,
-            newCount
-        )
-
-        val notifiedIds =
-            prefs.getStringSet(
-                notifiedIdsKey,
-                emptySet()
-            )
-                ?.toMutableSet()
-                ?: mutableSetOf()
-
-        if (!hadBaseline) {
-            /*
-             * Tudo o que já estava por ler quando estabelecemos a primeira
-             * referência é considerado "já conhecido": não dispara avisos
-             * antigos nem volta a avisar o mesmo email.
-             */
-            if (
-                unreadIds.isNotEmpty()
-            ) {
-                notifiedIds.addAll(
-                    unreadIds
-                )
-            }
-
-            prefs.edit()
-                .putBoolean(
-                    baselineKey,
-                    true
-                )
-                .putStringSet(
-                    notifiedIdsKey,
-                    notifiedIds
-                        .takeLastSafe(500)
-                        .toSet()
-                )
-                .apply()
-
-            return
+        val prefs = getSharedPreferences("central-emails", MODE_PRIVATE)
+        val baselineKey = "sapo_baseline_v0911_${accountId}_$folder"
+        val seenKey = "sapo_seen_v0911_$accountId"
+        val seen = prefs.getStringSet(seenKey, emptySet())!!.toMutableSet()
+        // Keep the original list counter restricted to Inbox.
+        if (folder == "INBOX") {
+            unreadCounts[accountId] = newCount
+            saveUnread(accountId, newCount)
+            notifyUnreadListeners(accountId, newCount)
         }
-
-        /*
-         * Quando o monitor consegue identificar as mensagens, usamos IDs
-         * persistentes. Um email notificado uma vez nunca volta a notificar
-         * só porque continua por ler.
-         */
-        if (
-            unreadIds.isNotEmpty()
-        ) {
-            val newIds =
-                unreadIds -
-                    notifiedIds
-
-            if (
-                newIds.isNotEmpty()
-            ) {
-                notifiedIds.addAll(
-                    newIds
-                )
-
-                prefs.edit()
-                    .putStringSet(
-                        notifiedIdsKey,
-                        notifiedIds
-                            .takeLastSafe(500)
-                            .toSet()
-                    )
-                    .apply()
-
-                val difference =
-                    newIds.size
-
-                val now =
-                    SystemClock.elapsedRealtime()
-
-                val lastWeb =
-                    lastWebNotificationAt[
-                        accountId
-                    ] ?: 0L
-
-                if (
-                    now - lastWeb >
-                    30_000L
-                ) {
-                    lastSapoMonitorNotificationAt[
-                        accountId
-                    ] = now
-
-                    showAccountNotification(
-                        accountId,
-                        if (
-                            difference == 1
-                        ) {
-                            "1 novo email"
-                        } else {
-                            "$difference novos emails"
-                        },
-                        "Tens $newCount emails por ler na Caixa de Entrada.",
-                        "sapo_ids_" +
-                            newIds
-                                .sorted()
-                                .joinToString("_")
-                                .hashCode()
-                    )
-                }
-            }
-
-            return
-        }
-
-        /*
-         * Sem IDs estáveis não é possível distinguir a chegada de um email
-         * de uma alteração de contador causada por mover mensagens.
-         * Preferimos não emitir falsos avisos.
-         */
-        return
-
+        val initialized = prefs.getBoolean(baselineKey, false)
+        val decision = SapoNotificationPolicy.accept(unreadIds, seen, knownIds, initialized, suppress)
+        val fresh = decision.arrivals
+        // Persist before dispatch: refresh/restart cannot repeat the alert.
+        val saved = prefs.edit().putStringSet(seenKey, decision.seen)
+            .putBoolean(baselineKey, true).commit()
+        if (!saved || !initialized || suppress || fresh.isEmpty()) return
+        val folderLabel = if (folder == "SPAM") "Spam" else "Caixa de Entrada"
+        showAccountNotification(accountId,
+            if (fresh.size == 1) "1 novo email" else "${fresh.size} novos emails",
+            "Tens $newCount emails por ler em $folderLabel.",
+            "sapo_ids_" + fresh.sorted().joinToString("_").hashCode())
     }
 
     private fun Set<String>.takeLastSafe(
@@ -681,91 +575,9 @@ class Caixa6App : Application(), Configuration.Provider {
                 .takeLast(max)
         }
 
-    private fun handleWebNotification(
-        notification: WebNotification
-    ) {
-        val accountId =
-            hintedAccount()
-
-        lastWebNotificationAt[
-            accountId
-        ] =
-            SystemClock.elapsedRealtime()
-
-        val title =
-            notification.title
-                ?: "Novo email"
-
-        val text =
-            notification.text
-                ?: "Recebeste uma nova mensagem."
-
-        val fingerprint =
-            (
-                notification.tag +
-                    "|" +
-                    title +
-                    "|" +
-                    text
-                )
-                .hashCode()
-                .toString()
-
-        val prefs =
-            getSharedPreferences(
-                "central-emails",
-                MODE_PRIVATE
-            )
-
-        val key =
-            "sapo_web_notified_v1_$accountId"
-
-        val seen =
-            prefs.getStringSet(
-                key,
-                emptySet()
-            )
-                ?.toMutableSet()
-                ?: mutableSetOf()
-
-        if (
-            !seen.add(
-                fingerprint
-            )
-        ) {
-            return
-        }
-
-        val now =
-            SystemClock.elapsedRealtime()
-
-        val lastMonitor =
-            lastSapoMonitorNotificationAt[
-                accountId
-            ] ?: 0L
-
-        prefs.edit()
-            .putStringSet(
-                key,
-                seen
-                    .takeLastSafe(500)
-                    .toSet()
-            )
-            .apply()
-
-        if (
-            now - lastMonitor <=
-            30_000L
-        ) {
-            return
-        }
-
-        showAccountNotification(
-            accountId,
-            title,
-            text,
-            "web_$fingerprint"
-        )
+    private fun handleWebNotification(notification: WebNotification) {
+        // Web reminders do not prove a new delivery. Only the ID monitor
+        // may issue SAPO notifications.
     }
 
     private fun setHint(

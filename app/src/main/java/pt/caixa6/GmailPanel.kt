@@ -833,6 +833,8 @@ class GmailPanel(
                         "payload"
                     )
 
+                hydrateTextParts(token, original.id, payload)
+
                 val htmlBody =
                     resolveInlineGmailImages(
                         token,
@@ -905,10 +907,10 @@ class GmailPanel(
             LinearLayout(context).apply {
                 orientation = VERTICAL
                 setPadding(
-                    18,
-                    8,
-                    18,
-                    8
+                    dpGmail(16),
+                    dpGmail(8),
+                    dpGmail(16),
+                    dpGmail(8)
                 )
             }
 
@@ -986,6 +988,26 @@ class GmailPanel(
             fromView
         )
 
+        // Ação de movimentação visível sem abrir o menu "Ações".
+        content.addView(Button(context).apply {
+            text = "Mover para pasta / etiqueta"
+            isAllCaps = false
+            setOnClickListener {
+                showLabelChooser(listOf(row.id), move = true)
+            }
+        })
+
+        val header = LinearLayout(context).apply { orientation = VERTICAL }
+        while (content.childCount > 0) {
+            val child = content.getChildAt(0)
+            content.removeViewAt(0)
+            header.addView(child)
+        }
+        val headerScroll = ScrollView(context).apply { addView(header) }
+        content.addView(headerScroll, LayoutParams(LayoutParams.MATCH_PARENT,
+            LayoutParams.WRAP_CONTENT))
+        headerScroll.layoutParams.height = dpGmail(160)
+
         if (
             attachments.isNotEmpty()
         ) {
@@ -1015,7 +1037,7 @@ class GmailPanel(
                     )
                 }
 
-            content.addView(
+            header.addView(
                 attachmentTitle
             )
 
@@ -1038,17 +1060,16 @@ class GmailPanel(
                         }
                     }
 
-                content.addView(
+                header.addView(
                     button
                 )
             }
         }
 
         val usableHtml =
-            htmlBody.takeIf {
-                htmlLooksUsable(it)
-            }
+            htmlBody.takeIf { it.isNotBlank() }
 
+        var messageWebView: WebView? = null
         if (
             usableHtml != null
         ) {
@@ -1127,7 +1148,7 @@ class GmailPanel(
                         }
 
                     loadDataWithBaseURL(
-                        null,
+                        "https://mail.google.com/",
                         prepareEmailHtml(
                             usableHtml
                         ),
@@ -1137,11 +1158,13 @@ class GmailPanel(
                     )
                 }
 
+            messageWebView = webView
             content.addView(
                 webView,
                 LayoutParams(
                     LayoutParams.MATCH_PARENT,
-                    dpGmail(500)
+                    0,
+                    1f
                 )
             )
 
@@ -1185,49 +1208,36 @@ class GmailPanel(
                 scroll,
                 LayoutParams(
                     LayoutParams.MATCH_PARENT,
-                    dpGmail(500)
+                    0,
+                    1f
                 )
             )
         }
 
-        AlertDialog.Builder(
-            context
-        )
-            .setTitle(
-                "Rita Gmail"
-            )
-            .setView(
-                content
-            )
-            .setPositiveButton(
-                "Responder"
-            ) {
-                    _,
-                    _ ->
-
-                showComposer(
-                    replyRow =
-                        row,
-                    replyAll =
-                        false
-                )
-            }
-            .setNeutralButton(
-                "Ações"
-            ) {
-                    _,
-                    _ ->
-
-                showSingleActions(
-                    row,
-                    body
-                )
-            }
-            .setNegativeButton(
-                "Fechar",
-                null
-            )
-            .show()
+        // A full-screen reader gives the body one bounded, scrollable viewport.
+        // Header/attachments have their own scroll area, so neither long headers
+        // nor long messages can push the other outside an AlertDialog panel.
+        val readerDialog = android.app.Dialog(context,
+            android.R.style.Theme_Material_Light_NoActionBar)
+        val actions = LinearLayout(context).apply { orientation = HORIZONTAL }
+        fun action(label: String, run: () -> Unit) {
+            actions.addView(Button(context).apply {
+                text = label
+                isAllCaps = false
+                setOnClickListener { readerDialog.dismiss(); run() }
+            }, LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f))
+        }
+        action("Responder") { showComposer(replyRow = row, replyAll = false) }
+        action("Ações") { showSingleActions(row, body) }
+        action("Fechar") { }
+        content.addView(actions)
+        readerDialog.setContentView(content)
+        readerDialog.setOnDismissListener {
+            messageWebView?.stopLoading()
+            messageWebView?.destroy()
+        }
+        readerDialog.show()
+        readerDialog.window?.setLayout(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT)
     }
 
     private fun htmlLooksUsable(
@@ -1393,8 +1403,7 @@ class GmailPanel(
                     true
                 }
 
-                else ->
-                    false
+                else -> true
             }
 
         } catch (error: Exception) {
@@ -1430,7 +1439,7 @@ class GmailPanel(
                 "Responder",
                 "Responder a todos",
                 "Reencaminhar",
-                "Mover para etiqueta…",
+                "Mover para…",
                 "Aplicar etiqueta…"
             )
 
@@ -1548,7 +1557,7 @@ class GmailPanel(
                 "Arquivar",
                 "Eliminar (Lixo)",
                 "Marcar como Spam",
-                "Mover para etiqueta…",
+                "Mover para…",
                 "Aplicar etiqueta…"
             )
 
@@ -1622,40 +1631,37 @@ class GmailPanel(
         ids: List<String>,
         move: Boolean
     ) {
-        if (userLabels.isEmpty()) {
-            Toast.makeText(
-                context,
-                "Não encontrei etiquetas pessoais.",
-                Toast.LENGTH_SHORT
-            ).show()
+        val destinations = if (move) {
+            listOf(
+                "Caixa de Entrada" to "INBOX",
+                "Spam" to "SPAM",
+                "Lixo" to "TRASH"
+            ) + userLabels.map { it.name to it.id }
+        } else {
+            userLabels.map { it.name to it.id }
+        }
+        if (destinations.isEmpty()) {
+            Toast.makeText(context, "Sem etiquetas disponíveis.", Toast.LENGTH_SHORT).show()
             return
         }
-
         AlertDialog.Builder(context)
-            .setTitle(
-                if (move) {
-                    "Mover para"
+            .setTitle(if (move) "Mover para" else "Aplicar etiqueta")
+            .setItems(destinations.map { it.first }.toTypedArray()) { _, which ->
+                val destination = destinations[which].second
+                if (move && destination == "TRASH") {
+                    trashMessages(ids)
                 } else {
-                    "Aplicar etiqueta"
+                    updateLabelsAndRefresh(
+                        ids,
+                        listOf(destination),
+                        if (move) {
+                            (listOf("INBOX", "SPAM", "TRASH") +
+                                listOfNotNull(currentFolder.labelId?.takeIf { source ->
+                                    userLabels.any { it.id == source }
+                                })).distinct().filter { it != destination }
+                        } else emptyList()
+                    )
                 }
-            )
-            .setItems(
-                userLabels
-                    .map { it.name }
-                    .toTypedArray()
-            ) { _, which ->
-                val label =
-                    userLabels[which]
-
-                updateLabelsAndRefresh(
-                    ids,
-                    listOf(label.id),
-                    if (move) {
-                        listOf("INBOX")
-                    } else {
-                        emptyList()
-                    }
-                )
             }
             .setNegativeButton("Cancelar", null)
             .show()
@@ -2806,18 +2812,18 @@ class GmailPanel(
                             "https://gmail.googleapis.com/gmail/v1/users/me/messages/$messageId/attachments/$attachmentId"
                         )
                         encoded = JSONObject(response).optString("data")
-                    } catch (_: Exception) {
+                    } catch (e: Exception) {
+                        throw IllegalStateException("Não foi possível carregar uma imagem da mensagem. Tenta abrir novamente.", e)
                     }
                 }
-                if (encoded.isNotBlank() && encoded.length <= 2_800_000) {
-                    val base64 = encoded.replace('-', '+').replace('_', '/')
+                if (encoded.isNotBlank()) {
+                    val base64 = Base64.encodeToString(
+                        Base64.decode(encoded, Base64.URL_SAFE or Base64.NO_WRAP), Base64.NO_WRAP)
                     val uri = "data:$mime;base64,$base64"
-                    resolved = resolved.replace(
-                        "cid:$contentId", uri, ignoreCase = true
-                    )
-                    resolved = resolved.replace(
-                        "cid:%3C$contentId%3E", uri, ignoreCase = true
-                    )
+                    resolved = Regex(
+                        """cid:(?:%3C|<)?${Regex.escape(contentId)}(?:%3E|>)?(?=["'\s)]|$)""",
+                        RegexOption.IGNORE_CASE
+                    ).replace(resolved) { uri }
                 }
             }
             val parts = part.optJSONArray("parts") ?: return
@@ -2829,221 +2835,92 @@ class GmailPanel(
         return resolved
     }
 
-    private fun extractHtmlBody(
-        part: JSONObject
-    ): String {
-        val candidates =
-            mutableListOf<String>()
-
-        collectHtmlBodies(
-            part,
-            candidates
-        )
-
-        if (candidates.isEmpty()) {
-            return ""
-        }
-
-        /*
-         * Alguns emails multipart contêm vários blocos text/html:
-         * tracking, assinaturas, versões vazias, conteúdo real, etc.
-         * Antes escolhíamos o PRIMEIRO e isso podia resultar numa página
-         * completamente branca.
-         *
-         * Agora escolhemos o bloco com mais conteúdo visível.
-         */
-        return candidates
-            .maxByOrNull {
-                htmlContentScore(it)
-            }
-            .orEmpty()
-    }
-
-    private fun collectHtmlBodies(
-        part: JSONObject,
-        target: MutableList<String>
-    ) {
-        val mime =
-            part.optString(
-                "mimeType"
-            )
-
-        val data =
-            part.optJSONObject(
-                "body"
-            )
-                ?.optString(
-                    "data",
-                    ""
-                )
-                ?: ""
-
-        if (
-            data.isNotBlank() &&
-            mime.equals(
-                "text/html",
-                true
-            )
-        ) {
-            try {
-                target.add(
-                    String(
-                        Base64.decode(
-                            data,
-                            Base64.URL_SAFE or
-                                Base64.NO_WRAP or
-                                Base64.NO_PADDING
-                        ),
-                        Charsets.UTF_8
-                    )
-                )
-            } catch (_: Exception) {
+    // Gmail may put a large text body behind attachmentId as well as images.
+    private fun hydrateTextParts(token: String, messageId: String, part: JSONObject) {
+        val body = part.optJSONObject("body")
+        val mime = part.optString("mimeType")
+        if (body != null && mime.startsWith("text/", true) &&
+            part.optString("filename").isBlank() && body.optString("data").isBlank()) {
+            val id = body.optString("attachmentId")
+            if (id.isNotBlank()) {
+                val response = JSONObject(apiRequest(token,
+                    "https://gmail.googleapis.com/gmail/v1/users/me/messages/$messageId/attachments/$id"))
+                body.put("data", response.getString("data"))
             }
         }
-
-        val parts =
-            part.optJSONArray(
-                "parts"
-            )
-                ?: return
-
-        for (
-            i in 0 until
-                parts.length()
-        ) {
-            collectHtmlBodies(
-                parts.getJSONObject(i),
-                target
-            )
-        }
+        val parts = part.optJSONArray("parts") ?: return
+        for (i in 0 until parts.length()) hydrateTextParts(token, messageId, parts.getJSONObject(i))
     }
 
-    private fun htmlContentScore(
-        html: String
-    ): Int {
-        val visible =
-            Html.fromHtml(
-                html,
-                Html.FROM_HTML_MODE_LEGACY
-            )
-                .toString()
-                .replace(
-                    Regex("\\s+"),
-                    " "
-                )
-                .trim()
-                .length
-
-        val images =
-            Regex(
-                "<img\\b",
-                RegexOption.IGNORE_CASE
-            )
-                .findAll(html)
-                .count()
-
-        val links =
-            Regex(
-                "<a\\b",
-                RegexOption.IGNORE_CASE
-            )
-                .findAll(html)
-                .count()
-
-        return visible +
-            images * 150 +
-            links * 30
-    }
-
-    private fun extractBody(
-        part: JSONObject
-    ): String {
-        val mime =
-            part.optString("mimeType")
-
-        val data =
-            part.optJSONObject("body")
-                ?.optString(
-                    "data",
-                    ""
-                )
-                ?: ""
-
-        if (
-            data.isNotBlank() &&
-            (
-                mime.equals(
-                    "text/plain",
-                    true
-                ) ||
-                    mime.equals(
-                        "text/html",
-                        true
-                    )
-                )
-        ) {
-            val decoded =
-                String(
-                    Base64.decode(
-                        data,
-                        Base64.URL_SAFE or
-                            Base64.NO_WRAP or
-                            Base64.NO_PADDING
-                    ),
-                    Charsets.UTF_8
-                )
-
-            return if (
-                mime.equals(
-                    "text/html",
-                    true
-                )
-            ) {
-                Html.fromHtml(
-                    decoded,
-                    Html.FROM_HTML_MODE_LEGACY
-                ).toString()
-            } else {
-                decoded
+    private fun decodeTextPart(part: JSONObject): String {
+        val encoded = part.optJSONObject("body")?.optString("data").orEmpty()
+        if (encoded.isBlank()) return ""
+        var charset = Charsets.UTF_8
+        val headers = part.optJSONArray("headers")
+        if (headers != null) for (i in 0 until headers.length()) {
+            val h = headers.optJSONObject(i) ?: continue
+            if (h.optString("name").equals("Content-Type", true)) {
+                val name = Regex("""charset\s*=\s*["']?([^;\s"']+)""", RegexOption.IGNORE_CASE)
+                    .find(h.optString("value"))?.groupValues?.get(1)
+                if (name != null) charset = runCatching { java.nio.charset.Charset.forName(name) }
+                    .getOrDefault(Charsets.UTF_8)
             }
         }
+        return String(Base64.decode(encoded, Base64.URL_SAFE or Base64.NO_WRAP), charset)
+    }
 
-        val parts =
-            part.optJSONArray("parts")
-
-        if (parts != null) {
-            var fallback = ""
-
-            for (i in 0 until parts.length()) {
-                val child =
-                    parts.getJSONObject(i)
-
-                val result =
-                    extractBody(child)
-
-                if (
-                    result.isNotBlank() &&
-                    child.optString("mimeType")
-                        .equals(
-                            "text/plain",
-                            true
-                        )
-                ) {
-                    return result
+    private fun extractHtmlBody(part: JSONObject): String {
+        if (part.optString("filename").isNotBlank()) return ""
+        val mime = part.optString("mimeType").lowercase()
+        if (mime == "text/html") return decodeTextPart(part)
+        if (mime == "text/plain") return ""
+        val parts = part.optJSONArray("parts") ?: return ""
+        val children = (0 until parts.length()).map { parts.getJSONObject(it) }
+        if (mime == "multipart/alternative") {
+            return children.map { extractHtmlBody(it) }.lastOrNull { it.isNotBlank() }.orEmpty()
+        }
+        if (mime == "multipart/related") {
+            val start = part.optJSONArray("headers")?.let { headers ->
+                (0 until headers.length()).map { headers.getJSONObject(it) }
+                    .firstOrNull { it.optString("name").equals("Content-Type", true) }
+                    ?.optString("value")
+            }?.let { Regex("""start\s*=\s*["']?<([^>]+)>""", RegexOption.IGNORE_CASE)
+                .find(it)?.groupValues?.get(1) }
+            val root = children.firstOrNull { child ->
+                val h = child.optJSONArray("headers")
+                h != null && (0 until h.length()).any { i ->
+                    val value = h.getJSONObject(i)
+                    value.optString("name").equals("Content-ID", true) &&
+                        value.optString("value").trim('<', '>') == start
                 }
-
-                if (
-                    result.isNotBlank() &&
-                    fallback.isBlank()
-                ) {
-                    fallback = result
-                }
-            }
-
-            return fallback
+            } ?: children.firstOrNull()
+            return root?.let { extractHtmlBody(it) }.orEmpty()
         }
+        return children.map { child ->
+            extractHtmlBody(child).ifBlank {
+                if (child.optString("mimeType").equals("text/plain", true) &&
+                    child.optString("filename").isBlank())
+                    "<pre>" + android.text.TextUtils.htmlEncode(decodeTextPart(child)) + "</pre>"
+                else ""
+            }
+        }.filter { it.isNotBlank() }.joinToString("\n<hr>\n")
+    }
 
-        return ""
+    private fun extractBody(part: JSONObject): String {
+        if (part.optString("filename").isNotBlank()) return ""
+        val mime = part.optString("mimeType").lowercase()
+        if (mime == "text/plain") return decodeTextPart(part)
+        if (mime == "text/html") return Html.fromHtml(decodeTextPart(part),
+            Html.FROM_HTML_MODE_LEGACY).toString()
+        val parts = part.optJSONArray("parts") ?: return ""
+        val children = (0 until parts.length()).map { parts.getJSONObject(it) }
+        if (mime == "multipart/alternative") {
+            val plain = children.firstOrNull { it.optString("mimeType").equals("text/plain", true) }
+            return plain?.let { extractBody(it) }?.takeIf { it.isNotBlank() }
+                ?: children.map { extractBody(it) }.lastOrNull { it.isNotBlank() }.orEmpty()
+        }
+        if (mime == "multipart/related") return children.firstOrNull()?.let { extractBody(it) }.orEmpty()
+        return children.map { extractBody(it) }.filter { it.isNotBlank() }.joinToString("\n\n")
     }
 
     private fun apiRequest(
