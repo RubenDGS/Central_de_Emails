@@ -1,3 +1,5 @@
+name: Compilar Central de Emails
+
 name: Build APK
 
 on:
@@ -21,6 +23,17 @@ jobs:
         uses: gradle/actions/setup-gradle@v5
         with:
           gradle-version: '8.10.2'
+
+      - name: Configurar Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: Testar integração SAPO
+        run: node --test tests/*.test.cjs
+
+      - name: Testar política de notificações
+        run: gradle :app:testDebugUnitTest
 
       - name: Restaurar chave de assinatura
         shell: bash
