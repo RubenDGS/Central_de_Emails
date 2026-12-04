@@ -1,271 +1,24 @@
 (() => {
-  const NATIVE_APP = "sapoMonitor";
-  const INBOX_TOKEN = "SU5CT1g";
-  let lastSent = null;
-  let ignoreMoveUntil = 0;
-
-  document.addEventListener("click", event => {
-    const control = event.target?.closest?.(
-      'button, [role="button"], a, [role="menuitem"]'
-    );
-    const label = norm([
-      control?.textContent,
-      control?.getAttribute?.("title"),
-      control?.getAttribute?.("aria-label")
-    ].join(" "));
-    if (/mover|move to|apagar|eliminar|lixo|trash|restaurar|archive|arquivar/.test(label)) {
-      ignoreMoveUntil = Date.now() + 12000;
-    }
-  }, true);
-
-
-  const norm = v =>
-    String(v || "")
-      .replace(/\s+/g, " ")
-      .trim()
-      .toLowerCase();
-
-  function isInbox() {
-    return `${location.href} ${location.hash}`
-      .includes(`/messages/${INBOX_TOKEN}`);
-  }
-
-  function unreadMarked(el) {
-    if (!el) return false;
-
-    const s = norm([
-      el.className || "",
-      el.id || "",
-      el.getAttribute?.("aria-label") || "",
-      el.getAttribute?.("title") || "",
-      el.getAttribute?.("data-status") || "",
-      el.getAttribute?.("data-state") || ""
-    ].join(" "));
-
-    return (
-      s.includes("unread") ||
-      s.includes("não lido") ||
-      s.includes("nao lido") ||
-      s.includes("por ler") ||
-      s.includes("is-new") ||
-      s.includes("new-message")
-    );
-  }
-
-  function plausibleRow(el) {
-    if (
-      !el ||
-      el === document.body ||
-      el === document.documentElement
-    ) {
-      return false;
-    }
-
-    const content = norm(el.textContent);
-
-    if (
-      content.length < 3 ||
-      content.length > 1600
-    ) {
-      return false;
-    }
-
-    const s = norm([
-      el.className || "",
-      el.id || "",
-      el.getAttribute?.("role") || "",
-      el.getAttribute?.("data-message-id") || "",
-      el.getAttribute?.("data-id") || ""
-    ].join(" "));
-
-    return (
-      s.includes("message") ||
-      s.includes("mail") ||
-      s.includes("row") ||
-      s.includes("listitem") ||
-      s.includes("list-item") ||
-      el.getAttribute?.("role") === "row" ||
-      el.getAttribute?.("role") === "listitem"
-    );
-  }
-
-  function nearestRow(el) {
-    let node = el;
-
-    for (
-      let i = 0;
-      i < 8 && node;
-      i++, node = node.parentElement
-    ) {
-      if (plausibleRow(node)) {
-        return node;
-      }
-    }
-
-    return null;
-  }
-
-  function stableRowId(row) {
-    if (!row) return null;
-
-    const attrs = [
-      row.getAttribute?.("data-message-id"),
-      row.getAttribute?.("data-id"),
-      row.getAttribute?.("data-uid"),
-      row.id
-    ];
-
-    for (const value of attrs) {
-      if (value && String(value).trim()) {
-        return `id:${String(value).trim()}`;
-      }
-    }
-
-    const link =
-      row.querySelector?.(
-        'a[href*="/message"], a[href*="/messages/"], a[href*="messageId"], a[href*="uid"]'
-      );
-
-    const href =
-      link?.getAttribute?.("href");
-
-    if (href) {
-      return `href:${href}`;
-    }
-
-    /*
-     * Último recurso: hash do conteúdo da linha.
-     * É estável enquanto a mesma mensagem continuar na lista.
-     */
-    const text =
-      norm(row.textContent);
-
-    if (!text) return null;
-
-    let hash = 2166136261;
-
-    for (let i = 0; i < text.length; i++) {
-      hash ^= text.charCodeAt(i);
-      hash = Math.imul(hash, 16777619);
-    }
-
-    return `text:${hash >>> 0}`;
-  }
-
-  function unreadInboxState() {
-    if (!isInbox()) return null;
-
-    const selectors = [
-      '[class*="unread" i]',
-      '[id*="unread" i]',
-      '[aria-label*="unread" i]',
-      '[aria-label*="não lido" i]',
-      '[aria-label*="nao lido" i]',
-      '[aria-label*="por ler" i]',
-      '[title*="unread" i]',
-      '[title*="não lido" i]',
-      '[title*="nao lido" i]',
-      '[title*="por ler" i]',
-      '[data-status*="unread" i]',
-      '[data-state*="unread" i]'
-    ];
-
-    const rows = new Set();
-
-    for (const selector of selectors) {
-      for (
-        const candidate of
-        document.querySelectorAll(selector)
-      ) {
-        if (!unreadMarked(candidate)) {
-          continue;
-        }
-
-        const row = nearestRow(candidate);
-
-        if (row) {
-          rows.add(row);
-        }
-      }
-    }
-
-    for (
-      const el of
-      document.querySelectorAll("body *")
-    ) {
-      if (
-        unreadMarked(el) &&
-        plausibleRow(el)
-      ) {
-        rows.add(el);
-      }
-    }
-
-    if (rows.size > 0) {
-      const unreadIds =
-        Array.from(rows)
-          .map(stableRowId)
-          .filter(Boolean)
-          .sort();
-
-      return {
-        unread: rows.size,
-        unreadIds
-      };
-    }
-
-    const body =
-      norm(document.body?.innerText);
-
-    if (
-      body.includes("caixa de entrada") &&
-      document.readyState === "complete"
-    ) {
-      return {
-        unread: 0,
-        unreadIds: []
-      };
-    }
-
-    return null;
-  }
-
-  function send(force = false) {
-    if (!isInbox() || Date.now() < ignoreMoveUntil) return;
-
-    const state =
-      unreadInboxState();
-
-    if (state === null) return;
-
-    const payload = {
-      type: "sapo_state",
-      folder: "INBOX",
-      unread: state.unread,
-      unreadIds: state.unreadIds,
-      url: location.href
+  const norm = v => String(v || '').replace(/\s+/g, ' ').trim().toLowerCase();
+  window.addEventListener('message', event => {
+    const data = event.data;
+    if (event.source !== window || event.origin !== location.origin ||
+        data?.channel !== 'central-emails-0911') return;
+    if (!['sapo_state', 'sapo_known'].includes(data.type)) return;
+    if (data.type === 'sapo_state' && !['INBOX', 'SPAM'].includes(data.folder)) return;
+    const clean = {
+      type: data.type, folder: data.folder,
+      unread: Math.max(0, Number(data.unread) || 0),
+      unreadIds: (Array.isArray(data.unreadIds) ? data.unreadIds : []).filter(id => typeof id === 'string' && id.startsWith('mid:')),
+      knownIds: (Array.isArray(data.knownIds) ? data.knownIds : []).filter(id => typeof id === 'string' && id.startsWith('mid:')),
+      suppress: Boolean(data.suppress)
     };
-
-    const serialized =
-      JSON.stringify(payload);
-
-    if (
-      !force &&
-      serialized === lastSent
-    ) {
-      return;
-    }
-
-    lastSent = serialized;
-
-    browser.runtime
-      .sendNativeMessage(
-        NATIVE_APP,
-        payload
-      )
-      .catch(() => {});
-  }
-
+    browser.runtime.sendNativeMessage('sapoMonitor', clean).catch(() => {});
+  });
+  const bridge = document.createElement('script');
+  bridge.src = browser.runtime.getURL('page-bridge.js');
+  bridge.onload = () => bridge.remove();
+  document.documentElement.appendChild(bridge);
 
   function findContactsDialog() {
     const candidates =
@@ -419,7 +172,7 @@
   // Destinatários SAPO: confirmar endereços escritos manualmente.
   // Não substituímos o editor SAPO: usamos os eventos nativos para que
   // a aplicação Web crie os seus próprios chips/destinatários.
-  const emailPattern = /^[^\\s@,;<>]+@[^\\s@,;<>]+\\.[^\\s@,;<>]+$/;
+  const emailPattern = /^[^\s@,;<>]+@[^\s@,;<>]+\.[^\s@,;<>]+$/;
   function recipientInput(input) {
     if (!input || !input.matches?.('input, [contenteditable="true"]')) return false;
     const parent = input.closest?.('[class*="recipient" i], [class*="address" i], [class*="destinat" i], [class*="to-field" i], [class*="cc-field" i], [class*="bcc-field" i]');
@@ -430,7 +183,8 @@
       parent?.getAttribute('class'),
       parent?.getAttribute('aria-label')
     ].join(' '));
-    return /destinat|recipient|endereço|email|e-mail|\\bpara\\b|\\bto\\b|\\bcc\\b|\\bbcc\\b|\\bcco\\b/.test(hint);
+    if (input.matches('.contact-boxes input')) return true;
+    return /destinat|recipient|endereço|email|e-mail|\bpara\b|\bto\b|\bcc\b|\bbcc\b|\bcco\b/.test(hint);
   }
   function commitRecipient(input) {
     if (!recipientInput(input)) return;
@@ -452,28 +206,117 @@
     if (event.key === 'Tab') commitRecipient(event.target);
   }, true);
 
-  send(true);
+  // Em modo de composição, evitar que o teclado tape o fim do texto.
+  // Aplicado apenas à área editável e sem alterar o layout das pastas.
+  function improveComposerScroll() {
+    const editors = document.querySelectorAll(
+      '#compose-editor, .editor-container [contenteditable="true"], .editor-container textarea, .editor-container iframe'
+    );
+    for (const editor of editors) {
+      if (editor.dataset.centralScrollReady) continue;
+      editor.dataset.centralScrollReady = "1";
+      editor.style.setProperty("overflow-y", "auto", "important");
+      editor.style.setProperty("min-height", "160px");
+      editor.style.setProperty("max-height", "60vh");
+      editor.style.setProperty("-webkit-overflow-scrolling", "touch");
+      if (editor.tagName === "IFRAME") {
+        const fixFrame = () => {
+          try {
+            const doc = editor.contentDocument;
+            if (!doc?.body) return;
+            doc.documentElement.style.overflowY = "auto";
+            doc.body.style.overflowY = "auto";
+            doc.body.style.minHeight = "100%";
+          } catch (_) { /* Cross-origin frames retain their own scrolling. */ }
+        };
+        editor.addEventListener("load", fixFrame);
+        fixFrame();
+      }
+      editor.style.setProperty("overscroll-behavior", "contain");
+      editor.addEventListener("focus", () => {
+        setTimeout(() => editor.scrollIntoView({block:"nearest"}), 180);
+      });
+    }
+  }
+
+  function choose(title, options, action) {
+    document.getElementById('central-email-choice')?.remove();
+    const dialog = document.createElement('dialog');
+    dialog.id = 'central-email-choice';
+    dialog.style.cssText = 'max-width:90vw;border:0;border-radius:12px;padding:20px;z-index:2147483647';
+    const heading = document.createElement('h3'); heading.textContent = title; dialog.appendChild(heading);
+    for (const [label, value] of options) {
+      const button = document.createElement('button'); button.type = 'button'; button.textContent = label;
+      button.style.cssText = 'display:block;width:100%;padding:12px;margin:6px 0';
+      button.onclick = () => { dialog.close(); dialog.remove(); action(value); };
+      dialog.appendChild(button);
+    }
+    const cancel = document.createElement('button'); cancel.textContent = 'Cancelar'; cancel.type = 'button';
+    cancel.onclick = () => { dialog.close(); dialog.remove(); }; dialog.appendChild(cancel);
+    document.body.appendChild(dialog); dialog.showModal();
+  }
+  function improveComposerControls() {
+    const priority = document.querySelector('select#priority');
+    if (priority && !priority.dataset.centralPriority) {
+      priority.dataset.centralPriority = '1';
+      // Keep SAPO's bound select in the model; use an HTML picker because
+      // native select popups are not reliably implemented by Gecko embedding.
+      const picker = document.createElement('button'); picker.type = 'button';
+      picker.id = 'central-priority';
+      picker.style.cssText = 'padding:10px 14px;min-height:44px;border:1px solid #aaa;border-radius:6px;background:white;color:#222';
+      const update = () => { picker.textContent = priority.selectedOptions[0]?.textContent || 'Normal'; };
+      update(); priority.addEventListener('change', update);
+      picker.onclick = event => {
+        event.preventDefault(); event.stopPropagation();
+        choose('Prioridade', Array.from(priority.options).map(o => [o.textContent, o.value]), value => {
+          priority.value = value;
+          priority.dispatchEvent(new Event('change', { bubbles: true }));
+          update();
+        });
+      };
+      priority.style.display = 'none'; priority.after(picker);
+      const label = document.querySelector('label[for="priority"]');
+      if (label) label.htmlFor = picker.id;
+    }
+    for (const chip of document.querySelectorAll('.contact-boxes .recipient')) {
+      if (chip.querySelector('.central-transfer')) continue;
+      const button = document.createElement('button'); button.type = 'button'; button.className = 'central-transfer';
+      button.textContent = ' ↔ '; button.title = 'Mover destinatário'; button.setAttribute('aria-label', 'Mover destinatário');
+      button.style.cssText = 'padding:4px 8px;border:0;background:transparent;color:inherit;touch-action:manipulation';
+      button.onclick = event => {
+        event.stopPropagation(); event.preventDefault();
+        choose('Mover destinatário para', [['Para', 'to'], ['Cc', 'cc'], ['Bcc', 'bcc']], target => {
+          const label = document.querySelector(`.compose-details label[for="${target}"]`);
+          const destination = label?.closest('.control-group');
+          const source = chip.closest('.control-group');
+          if (!destination || destination === source) return;
+          // Use SAPO's actual drag handlers: they update the recipient model,
+          // rather than just moving a visible DOM node or copying chip text.
+          const transfer = new DataTransfer();
+          chip.dispatchEvent(new DragEvent('dragstart', { bubbles: true, dataTransfer: transfer }));
+          destination.dispatchEvent(new DragEvent('drop', { bubbles: true, cancelable: true, dataTransfer: transfer }));
+          chip.dispatchEvent(new DragEvent('dragend', { bubbles: true, dataTransfer: transfer }));
+          // Both fields exist in SAPO; v-show may have hidden Cc/Bcc.
+          destination.style.display = '';
+        });
+      };
+      chip.appendChild(button);
+    }
+  }
+
   installContactSearchFix();
+  improveComposerScroll();
+  improveComposerControls();
 
   const observer =
     new MutationObserver(() => {
-      clearTimeout(
-        window.__centralEmailsUnreadTimer
-      );
-
-      window.__centralEmailsUnreadTimer =
-        setTimeout(
-          () => send(false),
-          500
-        );
-
       clearTimeout(
         window.__centralEmailsContactsTimer
       );
 
       window.__centralEmailsContactsTimer =
         setTimeout(
-          installContactSearchFix,
+          () => { installContactSearchFix(); improveComposerScroll(); improveComposerControls(); },
           250
         );
     });
@@ -496,22 +339,5 @@
     }
   );
 
-  window.addEventListener(
-    "hashchange",
-    () => {
-      lastSent = null;
-      setTimeout(
-        () => send(true),
-        800
-      );
-    }
-  );
-
-  setInterval(
-    () => {
-      send(true);
-      installContactSearchFix();
-    },
-    10000
-  );
+  setInterval(() => { installContactSearchFix(); improveComposerScroll(); improveComposerControls(); }, 1500);
 })();
