@@ -1,0 +1,68 @@
+plugins {
+    id 'com.android.application'
+    id 'org.jetbrains.kotlin.android'
+}
+
+// Compatibility with repositories updated by uploading files: old resources
+// remain in the checkout. Android treats .png and .xml with the same basename
+// as one resource, so remove only the conflicting legacy XML before discovery.
+def legacyBackgroundXml = file('src/main/res/drawable/background_pastel.xml')
+def legacyBackgroundPng = file('src/main/res/drawable/background_pastel.png')
+if (legacyBackgroundXml.isFile() && legacyBackgroundPng.isFile()) {
+    if (!legacyBackgroundXml.delete()) {
+        throw new GradleException('Não foi possível resolver o conflito do fundo antigo.')
+    }
+}
+
+android {
+    namespace 'pt.caixa6'
+    compileSdk 35
+
+    defaultConfig {
+        applicationId "pt.caixa6"
+        minSdk 26
+        targetSdk 35
+        versionCode 22
+        versionName "0.9.11"
+    }
+
+    signingConfigs {
+        release {
+            storeFile file(System.getenv("CENTRAL_KEYSTORE_FILE") ?: "central-emails.jks")
+            storePassword System.getenv("CENTRAL_KEYSTORE_PASSWORD") ?: ""
+            keyAlias System.getenv("CENTRAL_KEY_ALIAS") ?: "centralemails"
+            keyPassword System.getenv("CENTRAL_KEY_PASSWORD") ?: ""
+        }
+    }
+
+    buildTypes {
+        release {
+            signingConfig signingConfigs.release
+            minifyEnabled false
+            shrinkResources false
+        }
+    }
+
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
+    }
+
+    kotlinOptions {
+        jvmTarget = '17'
+    }
+
+    packaging {
+        jniLibs {
+            useLegacyPackaging = false
+        }
+    }
+}
+
+dependencies {
+    testImplementation "junit:junit:4.13.2"
+    implementation "org.mozilla.geckoview:geckoview-beta-arm64-v8a:137.0.20250314092052"
+    implementation "com.google.android.gms:play-services-auth:21.6.0"
+    implementation "androidx.activity:activity-ktx:1.10.1"
+    implementation "androidx.work:work-runtime-ktx:2.10.5"
+}
