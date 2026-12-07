@@ -40,6 +40,8 @@ class MainActivity :
     private var currentSession:
         GeckoSession? = null
 
+    private val sapoFilePicker = SapoFilePicker(this)
+
     private val attachmentLauncher =
         registerForActivityResult(
             ActivityResultContracts.OpenMultipleDocuments()
@@ -448,6 +450,8 @@ class MainActivity :
                 account
             )
 
+        sapoFilePicker.attach(session)
+
         if (
             currentSession !==
             session
@@ -781,6 +785,7 @@ class MainActivity :
     }
 
     override fun onDestroy() {
+        sapoFilePicker.close()
         app.removeUnreadListener(
             this
         )

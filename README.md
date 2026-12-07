@@ -1,0 +1,64 @@
+# Central de Emails — v0.9.13 — anexos SAPO e ícone original
+
+Projeto Android completo para carregar no repositório existente.
+Identificador: **pt.caixa6**. Versão: **0.9.13**. Código de versão: **24**.
+
+## Carregar no GitHub
+
+1. Extrair o ZIP.
+2. Na raiz do repositório existente, escolher **Add file → Upload files**.
+3. Arrastar todo o conteúdo extraído, incluindo as pastas **.github**, **app**,
+   **gradle**, **tests** e todos os ficheiros soltos. Não carregar o ZIP nem uma
+   pasta adicional que contenha o projeto.
+4. Guardar em **Commit changes** na branch **main**.
+5. Abrir **Actions → Compilar Central de Emails → Run workflow → main**.
+6. Quando a execução terminar com sucesso, abrir a execução e descarregar o
+   artefacto **Central-de-Emails-release**.
+7. Extrair o artefacto e instalar **app-release.apk** no telemóvel como atualização.
+
+Não usar **Re-run** de uma execução antiga: essa opção usa o código do commit
+antigo. Manter o mesmo repositório e os secrets da assinatura:
+
+- CENTRAL_KEYSTORE_B64
+- CENTRAL_KEYSTORE_PASSWORD
+- CENTRAL_KEY_ALIAS
+- CENTRAL_KEY_PASSWORD
+
+A configuração da assinatura, os identificadores das contas e a autenticação
+mantêm os valores anteriores. Não é necessário desinstalar a aplicação nem
+limpar os seus dados. Nenhuma chave privada é distribuída com o projeto.
+
+## Correções incluídas
+
+- SAPO: monitorização de Entrada e Spam, identidade persistente por mensagem,
+  controlo de repetições, reconhecimento de movimentos entre pastas, correções de
+  destinatários, transferência Para/Cc/Bcc, deslocação no editor e prioridade.
+- Gmail: leitor em ecrã inteiro, leitura MIME completa, corpos guardados pela API
+  como anexos, charset, imagens CID, HTML, assinaturas, ligações e movimento entre
+  pastas/etiquetas.
+- Compilação: um único nome de workflow, projeto Gradle completo e fundo com nome
+  exclusivo `central_emails_background.xml`. A compatibilidade no app/build.gradle
+  resolve a presença simultânea dos dois fundos antigos caso sobre algum ficheiro
+  de uma versão anterior no repositório.
+
+Os resultados de validação deste pacote estão em **VALIDACAO.md**. Os testes
+num telemóvel e com sessões SAPO/Gmail autenticadas são a validação funcional
+final prevista para o utilizador. A integração SAPO acompanha o cliente web v7.2.3
+analisado e poderá precisar de adaptação se o SAPO alterar o webmail.
+
+## Anexos SAPO nesta revisão
+
+O botão «Escolha um anexo» passa a usar o seletor de ficheiros do Android nas
+contas SAPO. São suportadas seleção simples e múltipla, conforme o pedido do
+webmail, e cancelamento. Os ficheiros escolhidos são copiados para uma pasta
+privada temporária da app antes de serem entregues ao GeckoView, para suportar
+Fotos, Transferências e fornecedores como o Google Drive. A cópia não altera o
+ficheiro original e preserva o nome sempre que o fornecedor o disponibiliza.
+
+Enquanto o seletor está aberto ou os anexos estão a ser preparados, a sessão
+SAPO fica protegida de atualizações automáticas que poderiam perder a mensagem.
+Cópias temporárias antigas são limpas depois de 48 horas quando a sessão é aberta.
+Não são pedidas permissões gerais de acesso ao armazenamento.
+
+O ícone vermelho com envelope branco já está incluído. Não é necessário instalar
+a v0.9.12 antes desta atualização.

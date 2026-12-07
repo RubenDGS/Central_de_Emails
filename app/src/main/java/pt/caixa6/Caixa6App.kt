@@ -84,6 +84,15 @@ class Caixa6App : Application(), Configuration.Provider {
     var selectedAccountId: String = "rita_sapo"
         private set
 
+    private var attachmentSession: GeckoSession? = null
+
+    fun protectSapoAttachmentSession(session: GeckoSession?) {
+        attachmentSession = session
+    }
+
+    private fun isAttachmentProtected(accountId: String): Boolean =
+        attachmentSession != null && sessions[accountId] === attachmentSession
+
     private var uiVisible = false
     private var refreshRunning = false
     private var refreshIndex = 0
@@ -778,6 +787,8 @@ class Caixa6App : Application(), Configuration.Provider {
                         return@postDelayed
                     }
 
+                    if (isAttachmentProtected(account.id)) return@postDelayed
+
                     val fresh =
                         (
                             sapoLastStateAt[
@@ -832,6 +843,7 @@ class Caixa6App : Application(), Configuration.Provider {
         accountId: String,
         session: GeckoSession
     ) {
+        if (isAttachmentProtected(accountId)) return
         try {
             if (
                 !(
@@ -857,9 +869,8 @@ class Caixa6App : Application(), Configuration.Provider {
         account: Account
     ) {
         if (
-            uiVisible &&
-            selectedAccountId ==
-            account.id
+            isAttachmentProtected(account.id) ||
+            (uiVisible && selectedAccountId == account.id)
         ) {
             return
         }
@@ -966,9 +977,8 @@ class Caixa6App : Application(), Configuration.Provider {
             }
 
         if (
-            uiVisible &&
-            account.id ==
-            selectedAccountId
+            isAttachmentProtected(account.id) ||
+            (uiVisible && account.id == selectedAccountId)
         ) {
             handler.postDelayed(
                 ::refreshNextSession,
@@ -994,6 +1004,7 @@ class Caixa6App : Application(), Configuration.Provider {
         session: GeckoSession,
         activeFor: Long
     ) {
+        if (isAttachmentProtected(account.id)) return
         try {
             setHint(
                 account.id,
@@ -1008,9 +1019,8 @@ class Caixa6App : Application(), Configuration.Provider {
                 try {
                     if (
                         !(
-                            uiVisible &&
-                            selectedAccountId ==
-                            account.id
+                            isAttachmentProtected(account.id) ||
+                            (uiVisible && selectedAccountId == account.id)
                         )
                     ) {
                         session.setActive(false)
@@ -1054,6 +1064,12 @@ class Caixa6App : Application(), Configuration.Provider {
                     accounts[
                         index
                     ]
+
+                if (isAttachmentProtected(account.id) ||
+                    (uiVisible && selectedAccountId == account.id)) {
+                    next(index + 1)
+                    return
+                }
 
                 val before =
                     sapoLastStateAt[
@@ -1108,6 +1124,12 @@ class Caixa6App : Application(), Configuration.Provider {
                  */
                 handler.postDelayed(
                     {
+                        if (isAttachmentProtected(account.id) ||
+                            (uiVisible && selectedAccountId == account.id)) {
+                            next(index + 1)
+                            return@postDelayed
+                        }
+
                         val firstSucceeded =
                             (
                                 sapoLastStateAt[
