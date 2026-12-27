@@ -22,8 +22,8 @@ android {
         applicationId "pt.caixa6"
         minSdk 26
         targetSdk 35
-        versionCode 25
-        versionName "0.9.14"
+        versionCode 27
+        versionName "0.9.16"
     }
 
     signingConfigs {
@@ -52,6 +52,10 @@ android {
         jvmTarget = '17'
     }
 
+    testOptions {
+        unitTests.includeAndroidResources = true
+    }
+
     packaging {
         jniLibs {
             useLegacyPackaging = false
@@ -61,6 +65,7 @@ android {
 
 dependencies {
     testImplementation "junit:junit:4.13.2"
+    testImplementation "org.robolectric:robolectric:4.14.1"
     implementation "org.mozilla.geckoview:geckoview-beta-arm64-v8a:137.0.20250314092052"
     implementation "com.google.android.gms:play-services-auth:21.6.0"
     implementation "androidx.activity:activity-ktx:1.10.1"

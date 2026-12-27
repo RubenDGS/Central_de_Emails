@@ -903,7 +903,7 @@ class GmailPanel(
         htmlBody: String,
         attachments: List<IncomingAttachment>
     ) {
-        val content =
+        val header =
             LinearLayout(context).apply {
                 orientation = VERTICAL
                 setPadding(
@@ -980,33 +980,25 @@ class GmailPanel(
                     }
             }
 
-        content.addView(
+        header.addView(
             subjectView
         )
 
-        content.addView(
+        header.addView(
             fromView
         )
 
         // Ação de movimentação visível sem abrir o menu "Ações".
-        content.addView(Button(context).apply {
+        header.addView(Button(context).apply {
             text = "Mover para pasta / etiqueta"
             isAllCaps = false
+            setTextColor(Color.rgb(32, 33, 36))
+            backgroundTintList = android.content.res.ColorStateList.valueOf(Color.rgb(236, 239, 241))
             setOnClickListener {
                 showLabelChooser(listOf(row.id), move = true)
             }
         })
 
-        val header = LinearLayout(context).apply { orientation = VERTICAL }
-        while (content.childCount > 0) {
-            val child = content.getChildAt(0)
-            content.removeViewAt(0)
-            header.addView(child)
-        }
-        val headerScroll = ScrollView(context).apply { addView(header) }
-        content.addView(headerScroll, LayoutParams(LayoutParams.MATCH_PARENT,
-            LayoutParams.WRAP_CONTENT))
-        headerScroll.layoutParams.height = dpGmail(160)
 
         if (
             attachments.isNotEmpty()
@@ -1070,6 +1062,7 @@ class GmailPanel(
             htmlBody.takeIf { it.isNotBlank() }
 
         var messageWebView: WebView? = null
+        val messageView: View
         if (
             usableHtml != null
         ) {
@@ -1159,14 +1152,7 @@ class GmailPanel(
                 }
 
             messageWebView = webView
-            content.addView(
-                webView,
-                LayoutParams(
-                    LayoutParams.MATCH_PARENT,
-                    0,
-                    1f
-                )
-            )
+            messageView = webView
 
         } else {
             /*
@@ -1204,40 +1190,17 @@ class GmailPanel(
                     )
                 }
 
-            content.addView(
-                scroll,
-                LayoutParams(
-                    LayoutParams.MATCH_PARENT,
-                    0,
-                    1f
-                )
-            )
+            messageView = scroll
         }
 
-        // A full-screen reader gives the body one bounded, scrollable viewport.
-        // Header/attachments have their own scroll area, so neither long headers
-        // nor long messages can push the other outside an AlertDialog panel.
-        val readerDialog = android.app.Dialog(context,
-            android.R.style.Theme_Material_Light_NoActionBar)
-        val actions = LinearLayout(context).apply { orientation = HORIZONTAL }
-        fun action(label: String, run: () -> Unit) {
-            actions.addView(Button(context).apply {
-                text = label
-                isAllCaps = false
-                setOnClickListener { readerDialog.dismiss(); run() }
-            }, LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f))
-        }
-        action("Responder") { showComposer(replyRow = row, replyAll = false) }
-        action("Ações") { showSingleActions(row, body) }
-        action("Fechar") { }
-        content.addView(actions)
-        readerDialog.setContentView(content)
+        val readerDialog = GmailReaderDialog(context, header, messageView,
+            onReply = { showComposer(replyRow = row, replyAll = false) },
+            onActions = { showSingleActions(row, body) })
         readerDialog.setOnDismissListener {
             messageWebView?.stopLoading()
             messageWebView?.destroy()
         }
         readerDialog.show()
-        readerDialog.window?.setLayout(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT)
     }
 
     private fun htmlLooksUsable(

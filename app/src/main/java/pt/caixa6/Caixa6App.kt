@@ -107,6 +107,8 @@ class Caixa6App : Application(), Configuration.Provider {
     private val unreadCounts =
         linkedMapOf<String, Int>()
 
+    private val sapoCountObservedAt = mutableMapOf<String, Long>()
+
     private val unreadListeners =
         mutableSetOf<UnreadListener>()
 
@@ -461,6 +463,31 @@ class Caixa6App : Application(), Configuration.Provider {
                             }
 
                             if (nativeApp == "sapoMonitor" && message is JSONObject &&
+                                message.optString("type") == "sapo_count") {
+                                // The bridge emits only confirmed folder totals. A partial
+                                // notification snapshot must never overwrite this count.
+                                val value = message.opt("unread") as? Number
+                                val count = value?.toDouble()
+                                val observedAt = message.optLong("observedAt", -1L)
+                                if (observedAt >= 0L && message.optString("folder") == "INBOX" && count != null &&
+                                    count.isFinite() && count >= 0 && count <= Int.MAX_VALUE &&
+                                    count == count.toInt().toDouble()) {
+                                    handler.post {
+                                        if ((sessions[accountId] === session || monitoringSessions[accountId] === session) &&
+                                            observedAt >= (sapoCountObservedAt[accountId] ?: 0L)) {
+                                            sapoCountObservedAt[accountId] = observedAt
+                                            val confirmed = count.toInt()
+                                            val changed = unreadCounts[accountId] != confirmed
+                                            unreadCounts[accountId] = confirmed
+                                            saveUnread(accountId, confirmed)
+                                            if (changed) notifyUnreadListeners(accountId, confirmed)
+                                        }
+                                    }
+                                }
+                                return null
+                            }
+
+                            if (nativeApp == "sapoMonitor" && message is JSONObject &&
                                 message.optString("type") == "sapo_known") {
                                 val ids = message.optJSONArray("knownIds")
                                 if (ids != null) handler.post {
@@ -563,12 +590,8 @@ class Caixa6App : Application(), Configuration.Provider {
         val baselineKey = "sapo_baseline_v0911_${accountId}_$folder"
         val seenKey = "sapo_seen_v0911_$accountId"
         val seen = prefs.getStringSet(seenKey, emptySet())!!.toMutableSet()
-        // Keep the original list counter restricted to Inbox.
-        if (folder == "INBOX") {
-            unreadCounts[accountId] = newCount
-            saveUnread(accountId, newCount)
-            notifyUnreadListeners(accountId, newCount)
-        }
+        // Badge totals are updated only by sapo_count (confirmed server totals).
+        // Identity/source failures cannot freeze the badge or resurrect old totals.
         val initialized = prefs.getBoolean(baselineKey, false)
         val decision = SapoNotificationPolicy.accept(unreadIds, seen, knownIds, initialized, suppress)
         val fresh = decision.arrivals

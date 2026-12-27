@@ -4,11 +4,14 @@
     const data = event.data;
     if (event.source !== window || event.origin !== location.origin ||
         data?.channel !== 'central-emails-0911') return;
-    if (!['sapo_state', 'sapo_known'].includes(data.type)) return;
-    if (data.type === 'sapo_state' && !['INBOX', 'SPAM'].includes(data.folder)) return;
+    if (!['sapo_state', 'sapo_known', 'sapo_count'].includes(data.type)) return;
+    if (data.type !== 'sapo_known' && !['INBOX', 'SPAM'].includes(data.folder)) return;
+    if (data.type === 'sapo_count' && (!Number.isInteger(data.unread) || data.unread < 0 || data.unread > 2147483647)) return;
+    if (data.type === 'sapo_count' && (!Number.isSafeInteger(data.observedAt) || data.observedAt < 0)) return;
     const clean = {
       type: data.type, folder: data.folder,
       unread: Math.max(0, Number(data.unread) || 0),
+      observedAt: data.observedAt,
       unreadIds: (Array.isArray(data.unreadIds) ? data.unreadIds : []).filter(id => typeof id === 'string' && id.startsWith('mid:')),
       knownIds: (Array.isArray(data.knownIds) ? data.knownIds : []).filter(id => typeof id === 'string' && id.startsWith('mid:')),
       suppress: Boolean(data.suppress)

@@ -1,51 +1,54 @@
-# Validação da v0.9.14 — 12/12/2026
+# Validação da v0.9.16 — 27/12/2026
 
-- Compilação completa debug e release: BUILD SUCCESSFUL.
-- Verificação final repetida depois das últimas alterações: BUILD SUCCESSFUL.
-- 19 testes Kotlin aprovados: 8 notificações, 5 nomes seguros de anexos e 6
-  cenários de isolamento/reutilização das sessões SAPO.
-- 11 testes JavaScript aprovados, incluindo ciclos de atualização/eventos push
-  sem alterar o email aberto, a seleção ou o rascunho do modelo simulado.
-- XML, YAML e integridade CRC do ZIP verificados; sem recursos duplicados.
-- API de origem do monitor: contexto de navegação/segundo plano comunicado
-  nativamente. Na dúvida ou sem resposta, a página é sempre tratada como navegação.
-- Contextos de login por conta e identificador pt.caixa6 preservados.
-- GmailPanel, seletor de anexos e PNG original do ícone comparados byte a byte
-  com a v0.9.13: preservados.
-- Ícone adaptativo: inset aumentado de 8dp para 18dp; área exterior vermelha
-  ajustada. O XML compilado do APK foi verificado (18dp).
-- APK release: versão 0.9.14, código 25; assinatura local de teste verificada.
-  O APK final do utilizador é assinado no GitHub com os secrets existentes.
+## Leitor Gmail
 
-A recuperação automática da interface baseada na ausência de contagens foi
-removida. A página de navegação carrega inicialmente uma única vez por sessão.
-Apenas o comando manual «Atualizar esta conta», no menu de pressão prolongada
-do separador SAPO, pede uma atualização explícita. Os links que o utilizador
-abre continuam a poder navegar normalmente.
+- Janela do leitor com margens para barras de estado/navegação, recortes e teclado,
+  usando WindowInsetsCompat. Aplicação idempotente: não acumula margens quando
+  o Android volta a enviar insets ou quando muda a orientação.
+- Voltar e Ações numa barra fixa superior; Responder numa área fixa inferior.
+- Botões criados com o contexto/tema da janela e cores explícitas de texto/fundo.
+- Cabeçalho e anexos com deslocação própria e altura limitada/adaptável ao espaço.
+- Corpo HTML/WebView ou corpo de texto/ScrollView com área de altura delimitada,
+  independente dos controlos; leitura, imagens e hiperligações preservadas.
+- Responder e Ações fecham o leitor antes de abrir o editor/menu seguinte.
+- Limpeza do WebView ao fechar preservada.
 
-Os ciclos do WorkManager utilizam páginas distintas e nunca as páginas de
-navegação. Partilham o contexto autenticado da mesma conta. A cache de identidades
-JavaScript é agora por separador (sessionStorage), sem escrita na área partilhada
-do webmail. O diário Android de mensagens já notificadas mantém-se persistente.
+## Verificações executadas
 
-Os testes de estado usam modelos simulados, não uma sessão SAPO autenticada.
-Não foram feitos testes de interface num telemóvel físico. Confirmar no dispositivo:
-ler um email e aguardar; selecionar várias mensagens e aguardar; apagar; escrever
-um rascunho; trocar de conta e regressar; anexar ficheiros; e observar o ícone.
+- Gradle 8.10.2, JDK 17 e SDK 35: debug e release BUILD SUCCESSFUL.
+- 33 testes Kotlin aprovados, zero falhas ou testes ignorados.
+- Desses testes, 14 verificam o novo leitor com Robolectric: sete cenários em
+  Android 9/API 28 e Android 15/API 35. Incluem margens das barras, assuntos longos,
+  rotação, aplicação repetida de margens, texto a 200%, Voltar, Ações e Responder.
+- Mantidos/aprovados os 19 testes anteriores: notificações, anexos e sessões SAPO.
+- 22 testes JavaScript SAPO aprovados com Node v24.24.0.
+- Lint vital da versão release aprovado.
+- APK release verificado: pt.caixa6, versão 0.9.16, código de versão 27.
+- Assinatura APK verificada com chave local exclusiva de validação. Essa chave
+  não é distribuída; a assinatura final mantém os secrets existentes no GitHub.
+- Scripts SAPO e manifesto da extensão dentro do APK comparados com o projeto.
+- XML e integridade CRC do ZIP verificados.
 
-## Correção dos testes — 27/12/2026
+## Preservação
 
-- Reproduzida a falha no teste de mensagens sem Message-ID: a resposta ainda
-  não existia quando a asserção era executada.
-- A espera inicial verifica agora a receção das duas respostas (Entrada e Spam),
-  com limite de cinco segundos. As verificações periódicas são aguardadas.
-- Acrescentado um teste com cálculo de hash deliberadamente atrasado.
-- Node v22.24.0: 50 execuções consecutivas, 600 testes aprovados, zero falhas.
-- Node v24.24.0: 12 testes aprovados. Nenhum teste foi removido ou ignorado.
-- Todos os ficheiros app/ são idênticos byte a byte aos do pacote v0.9.14 anterior.
-  Não foi repetida a compilação Android nesta revisão exclusiva de testes.
-  Os resultados de compilação acima referem-se à validação de 12/12/2026.
-- Projeto completo e integridade CRC do ZIP verificados.
+- Scripts SAPO, Caixa6App, contador v0.9.15, seletor de anexos, PNG do ícone,
+  recursos/configuração das contas e workflow comparados com a v0.9.15.
+- Código Gmail fora da construção da janela do leitor comparado byte a byte:
+  processamento MIME, HTML, imagens CID, anexos, links, envio, etiquetas e ações
+  mantidos. Não foram alteradas mensagens, logins nem dados do utilizador.
+- Robolectric é uma dependência exclusiva dos testes, não do APK de produção.
 
-Aplicar a pasta tests na raiz do repositório, guardar o commit e iniciar uma
-execução nova na branch main. Re-run de uma execução antiga usa o código antigo.
+## Limites e confirmação no dispositivo
+
+Os testes do leitor executam vistas Android simuladas em JVM. Não foi realizado
+um teste físico com a conta Gmail autenticada ou com o email da captura.
+Após instalar como atualização, confirmar: abrir email HTML e de texto; usar
+Voltar, Ações e Responder; ver anexos; mover mensagem; rodar o telemóvel; aumentar
+texto; e verificar se os botões ficam afastados das barras do Android.
+
+## Carregar no GitHub
+
+Extrair o ZIP e carregar as pastas app e tests na raiz do repositório, guardando
+um commit novo. A pasta app inclui GmailReaderDialog.kt, os testes do leitor e
+a configuração de testes atualizada. Iniciar Run workflow na branch main;
+não repetir a execução de um commit antigo. Instalar o APK como atualização.

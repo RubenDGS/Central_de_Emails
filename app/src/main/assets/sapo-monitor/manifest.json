@@ -1,7 +1,7 @@
 {
   "manifest_version": 2,
   "name": "Central de Emails - SAPO Monitor",
-  "version": "1.5",
+  "version": "1.6",
   "browser_specific_settings": {
     "gecko": {
       "id": "sapo-monitor@central-emails.local"

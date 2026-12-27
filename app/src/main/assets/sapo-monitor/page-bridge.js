@@ -1,8 +1,8 @@
 /* SAPO v7 adapter. Uses the webmail's own authenticated service and models;
  * never reads, exports or changes login tokens, passwords or signatures. */
 (() => {
-  if (window.__centralEmailsBridge0911) return;
-  window.__centralEmailsBridge0911 = true;
+  if (window.__centralEmailsBridge0915) return;
+  window.__centralEmailsBridge0915 = true;
   const background = typeof document !== 'undefined' &&
     document.currentScript?.dataset?.centralBackground === '1';
   const folders = { SU5CT1g: 'INBOX', U3BhbQ: 'SPAM' };
@@ -14,6 +14,47 @@
   let pending = false;
   let controller;
   let sourceEndpoint;
+  let countService;
+  let countEndpoint;
+  let counting = false;
+  const countRevisions = Object.create(null);
+  function publishCounts(response, expectedRevision = null, observedAt = Date.now()) {
+    // Counts come from the server's folder totals, never a partial viewport
+    // or a message-source lookup. Missing/error responses are not zero mail.
+    if (response?.success !== true) return;
+    const counts = response.results?.['imp:poll'];
+    if (!counts || typeof counts !== 'object') return;
+    for (const [folder, label] of Object.entries(folders)) {
+      if (!Object.prototype.hasOwnProperty.call(counts, folder)) continue;
+      if (expectedRevision && expectedRevision[folder] !== (countRevisions[folder] || 0)) continue;
+      const raw = counts[folder];
+      if (typeof raw !== 'number' && !(typeof raw === 'string' && /^\d+$/.test(raw))) continue;
+      const unread = Number(raw);
+      if (!Number.isSafeInteger(unread) || unread < 0 || unread > 2147483647) continue;
+      countRevisions[folder] = (countRevisions[folder] || 0) + 1;
+      window.postMessage({ channel: 'central-emails-0911', type: 'sapo_count',
+        folder: label, unread, observedAt }, location.origin);
+    }
+  }
+  async function refreshCounts() {
+    // Request folder totals without applying them to SAPO's visible model.
+    // A dedicated request key avoids coalescing with pending user actions.
+    if (counting || !countService?.oldPost || !countEndpoint) return;
+    counting = true;
+    try {
+      for (const folder of Object.keys(folders)) {
+        try {
+          const observedAt = Date.now();
+          const expected = Object.fromEntries(Object.keys(folders).map(id => [id, countRevisions[id] || 0]));
+          const response = await countService.oldPost(`${countEndpoint}/poll`,
+            { poll: JSON.stringify(folder) }, `central_emails_count_${folder}`);
+          // A read/delete response received while this request was in flight
+          // is newer than its snapshot; do not bring back the old badge.
+          publishCounts(response, expected, observedAt);
+        } catch (_) { /* Keep last confirmed count. */ }
+      }
+    } finally { counting = false; }
+  }
   async function identitySource(folder, row) {
     if (!sourceEndpoint || typeof fetch !== 'function') return controller.fetchMessageSource(folder, row.id);
     const url = new URL(sourceEndpoint, location.href);
@@ -116,6 +157,19 @@
       };
     }
     controller = candidate;
+    countService = require(1029)?.A;
+    countEndpoint = require(3023)?.A?.client?.endpoints?.imp_services;
+    const mailboxes = controller.mailboxes;
+    if (typeof mailboxes.handleResponse === 'function') {
+      const originalResponse = mailboxes.handleResponse;
+      mailboxes.handleResponse = function (...args) {
+        const result = originalResponse.apply(this, args);
+        // Observe successful server replies after SAPO processes them. This
+        // wrapper never changes flags, viewports, selection, route or draft.
+        try { publishCounts(args[0]); } catch (_) { /* Never interrupt SAPO. */ }
+        return result;
+      };
+    }
     sourceEndpoint = require(3023)?.A?.client?.endpoints?.imp_view;
     for (const name of ['moveMessages', 'trashMessages', 'markSpam', 'markNotSpam']) {
       const original = controller[name];
@@ -147,8 +201,9 @@
     if (!background) {
       events.on([['VIEWPORT_UPDATED', event => { if (folders[event.folder_id]) poll(); }]]);
     }
+    refreshCounts();
     poll();
-    setInterval(poll, 30000);
+    setInterval(async () => { await Promise.all([refreshCounts(), poll()]); }, 30000);
   }
   function start() {
     const chunks = window.webpackChunksapo_mail_v7;

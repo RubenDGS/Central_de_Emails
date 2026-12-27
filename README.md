@@ -1,7 +1,7 @@
-# Central de Emails — v0.9.14 — leitura estável e ícone ajustado
+# Central de Emails — v0.9.16 — leitor Gmail com menus acessíveis
 
 Projeto Android completo para carregar no repositório existente.
-Identificador: **pt.caixa6**. Versão: **0.9.14**. Código de versão: **25**.
+Identificador: **pt.caixa6**. Versão: **0.9.16**. Código de versão: **27**.
 
 ## Carregar no GitHub
 
@@ -78,16 +78,44 @@ a v0.9.12 antes desta atualização.
   **Atualizar esta conta**. Essa é uma ação explícita que volta à Caixa de Entrada.
 - Ícone com envelope menor e mais área vermelha, reutilizando o PNG original.
 
-## Correção do teste de integração SAPO
+## Contador SAPO na v0.9.15
 
-Este pacote inclui a correção da espera pelos resultados assíncronos dos testes.
-O cálculo de identidade das mensagens sem Message-ID pode terminar depois dos
-primeiros ciclos do teste em servidores partilhados. Os testes aguardam agora
-pelas duas respostas iniciais e pela conclusão das verificações periódicas.
-Um teste adicional simula um cálculo deliberadamente lento.
+O número no separador usa agora o total confirmado pelo servidor SAPO para a
+Caixa de Entrada. Deixou de depender da identificação individual das mensagens
+ou da parte da lista que está carregada. Um total zero é guardado e retira o
+número do separador; falhas de rede não são interpretadas como caixa vazia.
 
-**Para corrigir a execução #55, substituir a pasta `tests` na raiz do repositório**,
-no mesmo nível de `app`. Carregar apenas `app` não aplica esta correção.
-O ZIP contém o projeto completo; o código Android mantém a v0.9.14.
-Guardar o commit e iniciar uma execução nova em Actions com a branch `main`.
-Não usar Re-run de um commit anterior. Não desinstalar a aplicação no telemóvel.
+A consulta das contagens usa o pedido de totais por pasta do próprio SAPO.
+Não pede atualização da lista, não recarrega a página, não altera os emails nem
+retira seleções. Respostas que o SAPO já recebe ao ler/apagar mensagens também
+atualizam o contador. O Spam continua monitorizado para notificações, mas não
+é somado ao número do separador, preservando o comportamento anterior.
+
+Mantidos os anexos, o ícone com envelope menor e mais área vermelha, as contas,
+o identificador pt.caixa6 e a configuração de assinatura do GitHub.
+
+## Leitor Gmail na v0.9.16
+
+- Margens automáticas para as barras de estado/navegação, recortes do ecrã e teclado.
+- Voltar e Ações sempre visíveis no topo, fora do HTML do email.
+- Responder numa área fixa inferior, acima da navegação do Android.
+- Botões com contraste explícito, usando o tema da própria janela do leitor.
+- Cabeçalho e anexos com deslocação própria e altura limitada; a altura adapta-se
+  em ecrãs baixos/na horizontal para preservar a leitura da mensagem.
+- Mantidos o conteúdo completo, imagens, HTML, assinaturas, hiperligações,
+  anexos e ações de mover/aplicar etiquetas, responder e reencaminhar.
+- Mantida a correção do contador SAPO da v0.9.15.
+
+## Aplicar esta atualização
+
+1. Extrair este ZIP completo.
+2. No GitHub, na raiz do repositório, carregar as pastas **app** e **tests**.
+   Devem ficar ao mesmo nível. Aceitar a substituição dos ficheiros existentes.
+3. Guardar o commit na branch **main**.
+4. Abrir **Actions → Compilar Central de Emails → Run workflow → main**.
+   Não usar Re-run de um commit antigo.
+5. Instalar o APK como atualização, sem desinstalar a app nem limpar dados.
+
+O workflow existente pode manter-se; as pastas e ficheiros ocultos do projeto
+estão incluídos no ZIP completo, mas não é necessário recarregá-los se a
+compilação anterior já funcionou.
