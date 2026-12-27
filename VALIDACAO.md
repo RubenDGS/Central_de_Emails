@@ -32,3 +32,20 @@ Os testes de estado usam modelos simulados, não uma sessão SAPO autenticada.
 Não foram feitos testes de interface num telemóvel físico. Confirmar no dispositivo:
 ler um email e aguardar; selecionar várias mensagens e aguardar; apagar; escrever
 um rascunho; trocar de conta e regressar; anexar ficheiros; e observar o ícone.
+
+## Correção dos testes — 27/12/2026
+
+- Reproduzida a falha no teste de mensagens sem Message-ID: a resposta ainda
+  não existia quando a asserção era executada.
+- A espera inicial verifica agora a receção das duas respostas (Entrada e Spam),
+  com limite de cinco segundos. As verificações periódicas são aguardadas.
+- Acrescentado um teste com cálculo de hash deliberadamente atrasado.
+- Node v22.24.0: 50 execuções consecutivas, 600 testes aprovados, zero falhas.
+- Node v24.24.0: 12 testes aprovados. Nenhum teste foi removido ou ignorado.
+- Todos os ficheiros app/ são idênticos byte a byte aos do pacote v0.9.14 anterior.
+  Não foi repetida a compilação Android nesta revisão exclusiva de testes.
+  Os resultados de compilação acima referem-se à validação de 12/12/2026.
+- Projeto completo e integridade CRC do ZIP verificados.
+
+Aplicar a pasta tests na raiz do repositório, guardar o commit e iniciar uma
+execução nova na branch main. Re-run de uma execução antiga usa o código antigo.

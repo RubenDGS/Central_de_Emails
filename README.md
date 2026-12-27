@@ -78,5 +78,16 @@ a v0.9.12 antes desta atualização.
   **Atualizar esta conta**. Essa é uma ação explícita que volta à Caixa de Entrada.
 - Ícone com envelope menor e mais área vermelha, reutilizando o PNG original.
 
-Para esta atualização basta substituir a pasta **app** completa no repositório e
-iniciar uma execução nova em Actions. Não desinstalar a aplicação no telemóvel.
+## Correção do teste de integração SAPO
+
+Este pacote inclui a correção da espera pelos resultados assíncronos dos testes.
+O cálculo de identidade das mensagens sem Message-ID pode terminar depois dos
+primeiros ciclos do teste em servidores partilhados. Os testes aguardam agora
+pelas duas respostas iniciais e pela conclusão das verificações periódicas.
+Um teste adicional simula um cálculo deliberadamente lento.
+
+**Para corrigir a execução #55, substituir a pasta `tests` na raiz do repositório**,
+no mesmo nível de `app`. Carregar apenas `app` não aplica esta correção.
+O ZIP contém o projeto completo; o código Android mantém a v0.9.14.
+Guardar o commit e iniciar uma execução nova em Actions com a branch `main`.
+Não usar Re-run de um commit anterior. Não desinstalar a aplicação no telemóvel.
