@@ -15,10 +15,22 @@
     };
     browser.runtime.sendNativeMessage('sapoMonitor', clean).catch(() => {});
   });
-  const bridge = document.createElement('script');
-  bridge.src = browser.runtime.getURL('page-bridge.js');
-  bridge.onload = () => bridge.remove();
-  document.documentElement.appendChild(bridge);
+  function injectBridge(background) {
+    const bridge = document.createElement('script');
+    bridge.src = browser.runtime.getURL('page-bridge.js');
+    bridge.dataset.centralBackground = background ? '1' : '0';
+    bridge.onload = () => bridge.remove();
+    document.documentElement.appendChild(bridge);
+  }
+  function connectMonitor(attempt = 0) {
+    browser.runtime.sendNativeMessage('sapoMonitor', { type: 'sapo_context' })
+      .then(context => injectBridge(context?.background === true))
+      .catch(() => {
+        if (attempt < 5) setTimeout(() => connectMonitor(attempt + 1), 500);
+        else injectBridge(false); // Missing context must NEVER enable mutating polling.
+      });
+  }
+  connectMonitor();
 
   function findContactsDialog() {
     const candidates =

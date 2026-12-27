@@ -1,25 +1,34 @@
-# Validação da v0.9.13 — 07/12/2026
+# Validação da v0.9.14 — 12/12/2026
 
 - Compilação completa debug e release: BUILD SUCCESSFUL.
-- 13 testes Kotlin aprovados: 8 notificações e 5 nomes seguros de anexos.
-- 8 testes JavaScript da integração SAPO aprovados.
-- Compilação release realizada com chave temporária de validação, não incluída.
-  O workflow GitHub continua a usar os secrets da assinatura do utilizador.
-- Identificador pt.caixa6, versão 0.9.13, código 24.
-- PNG original do ícone, manifesto, configuração OAuth e GmailPanel preservados.
-- Recursos XML analisados, sem nomes de recursos duplicados por pasta.
-- Workflow YAML verificado sem chaves repetidas; integridade CRC do ZIP verificada.
+- Verificação final repetida depois das últimas alterações: BUILD SUCCESSFUL.
+- 19 testes Kotlin aprovados: 8 notificações, 5 nomes seguros de anexos e 6
+  cenários de isolamento/reutilização das sessões SAPO.
+- 11 testes JavaScript aprovados, incluindo ciclos de atualização/eventos push
+  sem alterar o email aberto, a seleção ou o rascunho do modelo simulado.
+- XML, YAML e integridade CRC do ZIP verificados; sem recursos duplicados.
+- API de origem do monitor: contexto de navegação/segundo plano comunicado
+  nativamente. Na dúvida ou sem resposta, a página é sempre tratada como navegação.
+- Contextos de login por conta e identificador pt.caixa6 preservados.
+- GmailPanel, seletor de anexos e PNG original do ícone comparados byte a byte
+  com a v0.9.13: preservados.
+- Ícone adaptativo: inset aumentado de 8dp para 18dp; área exterior vermelha
+  ajustada. O XML compilado do APK foi verificado (18dp).
+- APK release: versão 0.9.14, código 25; assinatura local de teste verificada.
+  O APK final do utilizador é assinado no GitHub com os secrets existentes.
 
-A assinatura API FilePrompt foi verificada no código-fonte da versão exata do
-GeckoView usada: 137.0.20250314092052. Essa versão não resolve corretamente muitos
-URIs content:// porque procura a coluna _data. A correção copia os ficheiros
-escolhidos pelo utilizador para a cache privada e devolve URIs file:// ao Gecko.
+A recuperação automática da interface baseada na ausência de contagens foi
+removida. A página de navegação carrega inicialmente uma única vez por sessão.
+Apenas o comando manual «Atualizar esta conta», no menu de pressão prolongada
+do separador SAPO, pede uma atualização explícita. Os links que o utilizador
+abre continuam a poder navegar normalmente.
 
-A revisão também protege a sessão do SAPO contra atualizações automáticas
-quando o seletor está aberto ou as cópias estão a ser preparadas. Seleção simples,
-múltipla, cancelamento e falhas de leitura têm tratamento explícito.
+Os ciclos do WorkManager utilizam páginas distintas e nunca as páginas de
+navegação. Partilham o contexto autenticado da mesma conta. A cache de identidades
+JavaScript é agora por separador (sessionStorage), sem escrita na área partilhada
+do webmail. O diário Android de mensagens já notificadas mantém-se persistente.
 
-Não foram executados testes de interface com sessões autenticadas nem num
-telemóvel físico. Confirmar no dispositivo: PDF de Transferências, fotografia,
-ficheiro do Drive, vários anexos e cancelamento. Verificar que o SAPO apresenta
-a lista de anexos e que o email recebido contém os ficheiros enviados.
+Os testes de estado usam modelos simulados, não uma sessão SAPO autenticada.
+Não foram feitos testes de interface num telemóvel físico. Confirmar no dispositivo:
+ler um email e aguardar; selecionar várias mensagens e aguardar; apagar; escrever
+um rascunho; trocar de conta e regressar; anexar ficheiros; e observar o ícone.

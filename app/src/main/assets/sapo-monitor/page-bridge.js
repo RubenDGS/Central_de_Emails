@@ -3,11 +3,13 @@
 (() => {
   if (window.__centralEmailsBridge0911) return;
   window.__centralEmailsBridge0911 = true;
+  const background = typeof document !== 'undefined' &&
+    document.currentScript?.dataset?.centralBackground === '1';
   const folders = { SU5CT1g: 'INBOX', U3BhbQ: 'SPAM' };
   const storeKey = 'centralEmails.messageIdentity.v0911';
   let cache;
-  try { cache = JSON.parse(localStorage.getItem(storeKey) || '{}'); } catch (_) { cache = {}; }
-  const save = () => localStorage.setItem(storeKey, JSON.stringify(cache));
+  try { cache = JSON.parse(sessionStorage.getItem(storeKey) || '{}'); } catch (_) { cache = {}; }
+  const save = () => sessionStorage.setItem(storeKey, JSON.stringify(cache));
   let running = false;
   let pending = false;
   let controller;
@@ -63,7 +65,11 @@
     running = true;
     try {
       for (const [folder, label] of Object.entries(folders)) {
-        if (!await controller.fetchMessagesBackground(folder, 'central_emails_monitor')) continue;
+        if (background) {
+          if (!await controller.fetchMessagesBackground(folder, 'central_emails_monitor')) continue;
+        } else if (!controller.mailboxes.viewport.exists(folder)) {
+          continue; // Observe existing data only; never create or refresh a visible viewport.
+        }
         const viewport = controller.mailboxes.viewport.get(folder);
         if (viewport.error) continue;
         const rows = Array.from(viewport.items || []);
@@ -138,6 +144,9 @@
     events.on([['PUSH_NOTIFICATIONS_MESSAGE', event => {
       if (folders[event.folder]) poll();
     }]]);
+    if (!background) {
+      events.on([['VIEWPORT_UPDATED', event => { if (folders[event.folder_id]) poll(); }]]);
+    }
     poll();
     setInterval(poll, 30000);
   }

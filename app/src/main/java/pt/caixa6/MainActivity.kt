@@ -268,6 +268,20 @@ class MainActivity :
                             dp(7)
                         )
 
+                        if (account.id != "rita_gmail") {
+                            setOnLongClickListener { anchor ->
+                                android.widget.PopupMenu(this@MainActivity, anchor).apply {
+                                    menu.add("Atualizar esta conta")
+                                    setOnMenuItemClickListener {
+                                        openSapo(account, forceReload = true)
+                                        true
+                                    }
+                                    show()
+                                }
+                                true
+                            }
+                        }
+
                         setOnClickListener {
 
                             if (
@@ -437,7 +451,8 @@ class MainActivity :
     }
 
     private fun openSapo(
-        account: Account
+        account: Account,
+        forceReload: Boolean = false
     ) {
         gmailPanel.visibility =
             View.GONE
@@ -495,18 +510,8 @@ class MainActivity :
             true
         )
 
-        session.loadUri(
-            account.url
-        )
-
-        /*
-         * Se o SAPO cair numa página de erro de rede/DNS, a app tenta
-         * recuperar automaticamente a mesma sessão sem perder o login.
-         */
-        app.monitorSapoUiLoad(
-            account,
-            session
-        )
+        if (forceReload) app.reloadSapoAccount(account)
+        else app.loadSapoAccountOnce(account, session)
 
         updateSelectedButton(
             account.id
@@ -748,10 +753,6 @@ class MainActivity :
     override fun onResume() {
         super.onResume()
 
-        app.setUiVisible(
-            true
-        )
-
         refreshAllButtons()
 
         if (
@@ -772,10 +773,6 @@ class MainActivity :
     }
 
     override fun onPause() {
-        app.setUiVisible(
-            false
-        )
-
         currentSession
             ?.setFocused(
                 false

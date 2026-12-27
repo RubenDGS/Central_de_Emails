@@ -78,8 +78,9 @@ class Caixa6App : Application(), Configuration.Provider {
     private val handler =
         Handler(Looper.getMainLooper())
 
-    val sessions =
-        linkedMapOf<String, GeckoSession>()
+    private val sapoSessions = SapoSessions<GeckoSession>()
+    val sessions = sapoSessions.browsing
+    private val monitoringSessions = sapoSessions.monitoring
 
     var selectedAccountId: String = "rita_sapo"
         private set
@@ -93,9 +94,6 @@ class Caixa6App : Application(), Configuration.Provider {
     private fun isAttachmentProtected(accountId: String): Boolean =
         attachmentSession != null && sessions[accountId] === attachmentSession
 
-    private var uiVisible = false
-    private var refreshRunning = false
-    private var refreshIndex = 0
 
     private var notificationHintAccountId: String? = null
     private var notificationHintUntil = 0L
@@ -119,13 +117,6 @@ class Caixa6App : Application(), Configuration.Provider {
      */
     private val sapoLastStateAt =
         mutableMapOf<String, Long>()
-
-    /*
-     * Geração das tentativas de recuperação visíveis.
-     * Ao abrir novamente uma conta, as tentativas antigas deixam de ter efeito.
-     */
-    private val sapoUiRecoveryGeneration =
-        mutableMapOf<String, Int>()
 
     override fun onCreate() {
         super.onCreate()
@@ -235,14 +226,25 @@ class Caixa6App : Application(), Configuration.Provider {
         return created
     }
 
-    fun getOrCreateSession(
-        account: Account
-    ): GeckoSession {
+    fun getOrCreateSession(account: Account): GeckoSession =
+        sapoSessions.getOrCreate(account.id, false) { createSapoSession(account, false) }
 
-        sessions[account.id]?.let {
-            return it
-        }
+    private fun getOrCreateMonitoringSession(account: Account): GeckoSession =
+        sapoSessions.getOrCreate(account.id, true) { createSapoSession(account, true) }
 
+    fun loadSapoAccountOnce(account: Account, session: GeckoSession) {
+        if (sapoSessions.needsInitialLoad(session)) session.loadUri(account.url)
+    }
+
+    fun reloadSapoAccount(account: Account) {
+        if (isAttachmentProtected(account.id)) return
+        val session = getOrCreateSession(account)
+        sapoSessions.needsInitialLoad(session)
+        // Explicit user action only; no timer can navigate a browsing tab.
+        session.loadUri(account.url)
+    }
+
+    private fun createSapoSession(account: Account, background: Boolean): GeckoSession {
         val session =
             GeckoSession(
                 GeckoSessionSettings.Builder()
@@ -258,11 +260,11 @@ class Caixa6App : Application(), Configuration.Provider {
         session.setContentDelegate(
             object : GeckoSession.ContentDelegate {
                 override fun onCrash(session: GeckoSession) {
-                    forgetSession(account.id)
+                    forgetSession(account.id, session, background)
                 }
 
                 override fun onKill(session: GeckoSession) {
-                    forgetSession(account.id)
+                    forgetSession(account.id, session, background)
                 }
 
                 /*
@@ -274,7 +276,7 @@ class Caixa6App : Application(), Configuration.Provider {
                     session: GeckoSession,
                     response: WebResponse
                 ) {
-                    saveSapoDownload(response)
+                    if (!background) saveSapoDownload(response)
                 }
             }
         )
@@ -299,6 +301,9 @@ class Caixa6App : Application(), Configuration.Provider {
                         GeckoSession.NavigationDelegate.LoadRequest
                 ): GeckoResult<AllowOrDeny>? {
 
+                    if (background && request.target == GeckoSession.NavigationDelegate.TARGET_WINDOW_NEW) {
+                        return GeckoResult.fromValue(AllowOrDeny.DENY)
+                    }
                     val uri =
                         request.uri
 
@@ -362,6 +367,7 @@ class Caixa6App : Application(), Configuration.Provider {
                     session: GeckoSession,
                     uri: String
                 ): GeckoResult<GeckoSession>? {
+                    if (background) return null
 
                     val host =
                         try {
@@ -417,7 +423,7 @@ class Caixa6App : Application(), Configuration.Provider {
         )
 
         session.open(getRuntime())
-        sessions[account.id] = session
+        (if (background) monitoringSessions else sessions)[account.id] = session
 
         sapoExtension?.let {
             attachMonitor(
@@ -447,6 +453,12 @@ class Caixa6App : Application(), Configuration.Provider {
                             message: Any,
                             sender: WebExtension.MessageSender
                         ): GeckoResult<Any>? {
+
+                            if (nativeApp == "sapoMonitor" && message is JSONObject &&
+                                message.optString("type") == "sapo_context") {
+                                return GeckoResult.fromValue<Any>(JSONObject().put("background",
+                                    monitoringSessions[accountId] === session))
+                            }
 
                             if (nativeApp == "sapoMonitor" && message is JSONObject &&
                                 message.optString("type") == "sapo_known") {
@@ -507,10 +519,9 @@ class Caixa6App : Application(), Configuration.Provider {
                                     }
 
                                     handler.post {
-                                        sapoLastStateAt[
-                                            accountId
-                                        ] =
-                                            SystemClock.elapsedRealtime()
+                                        if (monitoringSessions[accountId] === session) {
+                                            sapoLastStateAt[accountId] = SystemClock.elapsedRealtime()
+                                        }
 
                                         updateSapoUnread(
                                             accountId,
@@ -616,33 +627,16 @@ class Caixa6App : Application(), Configuration.Provider {
         }
     }
 
-    private fun forgetSession(
-        accountId: String
-    ) {
+    private fun forgetSession(accountId: String, session: GeckoSession, background: Boolean) {
         handler.post {
-            sessions.remove(accountId)
-            pendingMonitorSessions
-                .removeAll {
-                    it.first == accountId
-                }
+            sapoSessions.forget(accountId, background, session)
+            pendingMonitorSessions.removeAll { it.first == accountId && it.second === session }
         }
     }
 
     fun selectAccount(accountId: String) {
         selectedAccountId = accountId
         setHint(accountId)
-    }
-
-    fun setUiVisible(visible: Boolean) {
-        /*
-         * Em versões anteriores, ao fechar a interface era iniciado um ciclo
-         * que acordava/recarregava continuamente as cinco contas SAPO.
-         * Além de gastar recursos, isso podia deixar algumas sessões no erro
-         * "mail.sapo.pt could not be found".
-         *
-         * Em background usamos apenas o WorkManager de 15 minutos.
-         */
-        uiVisible = visible
     }
 
     fun getUnread(accountId: String): Int =
@@ -749,466 +743,55 @@ class Caixa6App : Application(), Configuration.Provider {
         }
     }
 
-    /*
-     * Chamado pela MainActivity depois de abrir uma conta SAPO.
-     *
-     * Se o monitor não conseguir responder (por exemplo, porque o GeckoView
-     * mostrou a página "mail.sapo.pt could not be found"), a sessão é tentada
-     * novamente quando existe ligação validada. Não apaga cookies nem logins.
-     */
-    fun monitorSapoUiLoad(
-        account: Account,
-        session: GeckoSession
-    ) {
-        val generation =
-            (
-                sapoUiRecoveryGeneration[
-                    account.id
-                ] ?: 0
-                ) + 1
-
-        sapoUiRecoveryGeneration[
-            account.id
-        ] = generation
-
-        val before =
-            sapoLastStateAt[
-                account.id
-            ] ?: 0L
-
-        fun check(attempt: Int) {
-            handler.postDelayed(
-                {
-                    if (
-                        sapoUiRecoveryGeneration[
-                            account.id
-                        ] != generation
-                    ) {
-                        return@postDelayed
-                    }
-
-                    if (isAttachmentProtected(account.id)) return@postDelayed
-
-                    val fresh =
-                        (
-                            sapoLastStateAt[
-                                account.id
-                            ] ?: 0L
-                            ) > before
-
-                    if (fresh) {
-                        return@postDelayed
-                    }
-
-                    if (
-                        !uiVisible ||
-                        selectedAccountId !=
-                        account.id
-                    ) {
-                        return@postDelayed
-                    }
-
-                    if (hasValidatedNetwork()) {
-                        try {
-                            session.setActive(true)
-
-                            if (attempt == 0) {
-                                session.reload()
-                            } else {
-                                session.loadUri(
-                                    account.url
-                                )
-                            }
-                        } catch (error: Exception) {
-                            Log.e(
-                                "CentralEmails",
-                                "Recuperação SAPO visível ${account.id}",
-                                error
-                            )
-                        }
-                    }
-
-                    if (attempt < 3) {
-                        check(attempt + 1)
-                    }
-                },
-                5_000L
-            )
-        }
-
-        check(0)
+    private fun deactivateMonitoringSession(accountId: String, session: GeckoSession) {
+        // Rechecking ownership is mandatory for delayed worker callbacks.
+        if (monitoringSessions[accountId] !== session) return
+        try { session.setActive(false) } catch (_: Exception) { }
     }
 
-    private fun deactivateSapoSession(
-        accountId: String,
-        session: GeckoSession
-    ) {
-        if (isAttachmentProtected(accountId)) return
-        try {
-            if (
-                !(
-                    uiVisible &&
-                    selectedAccountId ==
-                    accountId
-                    )
-            ) {
-                session.setActive(false)
-            }
-        } catch (_: Exception) {
-        }
-    }
-
-    /*
-     * Só é usado em background. Recria uma sessão que não conseguiu produzir
-     * qualquer estado SAPO após load + reload. O contextId é o mesmo, portanto
-     * a conta continua no mesmo contexto de cookies/storage do GeckoRuntime.
-     *
-     * Nunca substituímos por baixo do GeckoView a sessão que está visível.
-     */
-    private fun recoverSapoSessionInBackground(
-        account: Account
-    ) {
-        if (
-            isAttachmentProtected(account.id) ||
-            (uiVisible && selectedAccountId == account.id)
-        ) {
-            return
-        }
-
-        val old =
-            sessions.remove(
-                account.id
-            )
-
-        pendingMonitorSessions
-            .removeAll {
-                it.first ==
-                    account.id
-            }
-
-        try {
-            old?.close()
-        } catch (_: Exception) {
-        }
-
-        try {
-            val replacement =
-                getOrCreateSession(
-                    account
-                )
-
-            replacement.setActive(true)
-            replacement.loadUri(
-                account.url
-            )
-
-            handler.postDelayed(
-                {
-                    deactivateSapoSession(
-                        account.id,
-                        replacement
-                    )
-                },
-                8_000L
-            )
-
-        } catch (error: Exception) {
-            Log.e(
-                "CentralEmails",
-                "Não foi possível recriar sessão SAPO ${account.id}",
-                error
-            )
-        }
-    }
-
-    private fun startFastLoop() {
-        if (refreshRunning) return
-
-        refreshRunning = true
-
-        handler.postDelayed(
-            ::refreshNextSession,
-            15_000L
-        )
-    }
-
-    private fun refreshNextSession() {
-        val accounts =
-            DEFAULT_ACCOUNTS
-                .filter {
-                    it.id != "rita_gmail"
-                }
-
-        if (accounts.isEmpty()) {
-            refreshRunning = false
-            return
-        }
-
-        if (refreshIndex >= accounts.size) {
-            refreshIndex = 0
-
-            handler.postDelayed(
-                ::refreshNextSession,
-                60_000L
-            )
-
-            return
-        }
-
-        val account =
-            accounts[refreshIndex++]
-
-        val session =
-            try {
-                getOrCreateSession(account)
-            } catch (error: Exception) {
-                Log.e(
-                    "CentralEmails",
-                    "Erro sessão ${account.id}",
-                    error
-                )
-
-                handler.postDelayed(
-                    ::refreshNextSession,
-                    10_000L
-                )
-
-                return
-            }
-
-        if (
-            isAttachmentProtected(account.id) ||
-            (uiVisible && account.id == selectedAccountId)
-        ) {
-            handler.postDelayed(
-                ::refreshNextSession,
-                5_000L
-            )
-            return
-        }
-
-        wake(
-            account,
-            session,
-            14_000L
-        )
-
-        handler.postDelayed(
-            ::refreshNextSession,
-            18_000L
-        )
-    }
-
-    private fun wake(
-        account: Account,
-        session: GeckoSession,
-        activeFor: Long
-    ) {
-        if (isAttachmentProtected(account.id)) return
-        try {
-            setHint(
-                account.id,
-                activeFor +
-                    10_000L
-            )
-
-            session.setActive(true)
-            session.loadUri(account.url)
-
-            handler.postDelayed({
-                try {
-                    if (
-                        !(
-                            isAttachmentProtected(account.id) ||
-                            (uiVisible && selectedAccountId == account.id)
-                        )
-                    ) {
-                        session.setActive(false)
-                    }
-                } catch (_: Exception) {
-                }
-            }, activeFor)
-
-        } catch (error: Exception) {
-            Log.e(
-                "CentralEmails",
-                "Erro atualização ${account.id}",
-                error
-            )
-        }
-    }
-
-    fun refreshAllSapoForWorker(
-        onFinished: () -> Unit
-    ) {
+    fun refreshAllSapoForWorker(onFinished: () -> Unit) {
         handler.post {
-            val accounts =
-                DEFAULT_ACCOUNTS
-                    .filter {
-                        it.id !=
-                            "rita_gmail"
-                    }
-
+            val accounts = DEFAULT_ACCOUNTS.filter { it.id != "rita_gmail" }
             if (!hasValidatedNetwork()) {
                 onFinished()
                 return@post
             }
-
             fun next(index: Int) {
                 if (index >= accounts.size) {
                     onFinished()
                     return
                 }
-
-                val account =
-                    accounts[
-                        index
-                    ]
-
-                if (isAttachmentProtected(account.id) ||
-                    (uiVisible && selectedAccountId == account.id)) {
+                val account = accounts[index]
+                val session = try { getOrCreateMonitoringSession(account) }
+                    catch (_: Exception) { next(index + 1); return }
+                val before = sapoLastStateAt[account.id] ?: 0L
+                try {
+                    setHint(account.id, 20_000L)
+                    session.setActive(true)
+                    // This is a separate, never-displayed page in the same login context.
+                    session.loadUri(account.url)
+                } catch (_: Exception) {
+                    deactivateMonitoringSession(account.id, session)
                     next(index + 1)
                     return
                 }
-
-                val before =
-                    sapoLastStateAt[
-                        account.id
-                    ] ?: 0L
-
-                val session =
-                    try {
-                        getOrCreateSession(
-                            account
-                        )
-                    } catch (error: Exception) {
-                        Log.e(
-                            "CentralEmails",
-                            "Worker SAPO ${account.id}",
-                            error
-                        )
-
+                handler.postDelayed({
+                    if (monitoringSessions[account.id] !== session) {
                         next(index + 1)
-                        return
+                        return@postDelayed
                     }
-
-                try {
-                    setHint(
-                        account.id,
-                        20_000L
-                    )
-
-                    session.setActive(
-                        true
-                    )
-
-                    /*
-                     * loadUri, em vez de uma cadeia de reloads contínuos.
-                     * Cada conta tem a sua oportunidade de carregar a INBOX.
-                     */
-                    session.loadUri(
-                        account.url
-                    )
-
-                } catch (error: Exception) {
-                    Log.e(
-                        "CentralEmails",
-                        "Load SAPO worker ${account.id}",
-                        error
-                    )
-                }
-
-                /*
-                 * Damos 6,5 s para a extensão confirmar que leu a INBOX.
-                 * Se não houver resposta, fazemos um único reload.
-                 */
-                handler.postDelayed(
-                    {
-                        if (isAttachmentProtected(account.id) ||
-                            (uiVisible && selectedAccountId == account.id)) {
-                            next(index + 1)
-                            return@postDelayed
-                        }
-
-                        val firstSucceeded =
-                            (
-                                sapoLastStateAt[
-                                    account.id
-                                ] ?: 0L
-                                ) > before
-
-                        if (firstSucceeded) {
-                            deactivateSapoSession(
-                                account.id,
-                                session
-                            )
-
-                            next(
-                                index + 1
-                            )
-
-                            return@postDelayed
-                        }
-
-                        if (!hasValidatedNetwork()) {
-                            deactivateSapoSession(
-                                account.id,
-                                session
-                            )
-
-                            next(
-                                index + 1
-                            )
-
-                            return@postDelayed
-                        }
-
-                        try {
-                            session.reload()
-                        } catch (error: Exception) {
-                            Log.e(
-                                "CentralEmails",
-                                "Reload SAPO worker ${account.id}",
-                                error
-                            )
-                        }
-
-                        /*
-                         * Mais 4,5 s. Se continuar sem qualquer estado,
-                         * consideramos a sessão presa numa página de erro e
-                         * recriamo-la em background.
-                         */
-                        handler.postDelayed(
-                            {
-                                val secondSucceeded =
-                                    (
-                                        sapoLastStateAt[
-                                            account.id
-                                        ] ?: 0L
-                                        ) > before
-
-                                deactivateSapoSession(
-                                    account.id,
-                                    session
-                                )
-
-                                if (!secondSucceeded) {
-                                    recoverSapoSessionInBackground(
-                                        account
-                                    )
-                                }
-
-                                next(
-                                    index + 1
-                                )
-                            },
-                            4_500L
-                        )
-                    },
-                    6_500L
-                )
+                    if ((sapoLastStateAt[account.id] ?: 0L) > before || !hasValidatedNetwork()) {
+                        deactivateMonitoringSession(account.id, session)
+                        next(index + 1)
+                        return@postDelayed
+                    }
+                    try { session.reload() } catch (_: Exception) { }
+                    handler.postDelayed({
+                        deactivateMonitoringSession(account.id, session)
+                        next(index + 1)
+                    }, 4_500L)
+                }, 6_500L)
             }
-
             next(0)
         }
     }

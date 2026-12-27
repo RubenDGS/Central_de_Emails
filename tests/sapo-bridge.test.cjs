@@ -10,10 +10,17 @@ async function harness(options = {}) {
     SU5CT1g: [{ id: 1, size: 100, date: { raw: '2026-11-25' }, flags: { read: false } }],
     U3BhbQ: [{ id: 2, size: 100, date: { raw: '2026-11-25' }, flags: { read: false } }]
   };
-  let sourceCalls = 0, fail = false;
+  let sourceCalls = 0, fetchCalls = 0, fail = false;
+  const viewState = { route: '/messages/SU5CT1g/123', selected: new Set(['1']), draft: 'texto por enviar' };
   const controller = {
-    mailboxes: { viewport: { get: folder => ({ items: rows[folder] || [], get: id => rows[folder].find(r => r.id === id) }) } },
-    fetchMessagesBackground: async () => !fail,
+    mailboxes: { viewport: { exists: folder => Boolean(rows[folder]), get: folder => ({ items: rows[folder] || [], get: id => rows[folder].find(r => r.id === id) }) } },
+    fetchMessagesBackground: async () => {
+      fetchCalls++;
+      if (options.simulateDestructiveRefresh) {
+        viewState.route = '/messages/SU5CT1g'; viewState.selected.clear(); viewState.draft = '';
+      }
+      return !fail;
+    },
     fetchMessageSource: async (folder, id) => {
       sourceCalls++;
       if (options.error) throw new Error('network error');
@@ -32,14 +39,17 @@ async function harness(options = {}) {
   const requireMock = id => ({ A: ({ 3045: controller, 6535: { on: pairs => pairs.forEach(([n, f]) => { events[n] = f; }) }, 8157: Recipients, 3023: options.streaming ? { client: { endpoints: { imp_view: 'imp/view.php' } } } : undefined })[id] });
   const window = { postMessage: value => posts.push(JSON.parse(JSON.stringify(value))),
     webpackChunksapo_mail_v7: { push: chunk => chunk[2](requireMock) } };
-  const context = { window, location: { origin: 'https://mail.sapo.pt', href: 'https://mail.sapo.pt/v7/' }, crypto: webcrypto, TextEncoder,
+  const context = { window,
+    document: { currentScript: { dataset: { centralBackground: options.background ? '1' : '0' } } }, location: { origin: 'https://mail.sapo.pt', href: 'https://mail.sapo.pt/v7/' }, crypto: webcrypto, TextEncoder,
     TextDecoder, URL, URLSearchParams, AbortController, fetch: options.fetch, clearTimeout: () => {},
-    localStorage: { getItem: k => memory.get(k), setItem: (k, v) => memory.set(k, v) },
+    sessionStorage: { getItem: k => memory.get(k), setItem: (k, v) => memory.set(k, v) },
+    localStorage: { getItem: () => { throw Error('Must not read shared site storage'); },
+      setItem: () => { throw Error('Must not write shared site storage'); } },
     setInterval: cb => timers.push(cb), setTimeout: cb => timers.push(cb), console };
   vm.runInNewContext(source, context);
   const flush = async () => { for (let i = 0; i < 15; i++) await new Promise(resolve => setImmediate(resolve)); };
   await flush();
-  return { posts, rows, controller, events, timers, flush, Recipients, calls: () => sourceCalls, fail: () => { fail = true; } };
+  return { posts, rows, controller, events, timers, flush, Recipients, calls: () => sourceCalls, fetchCalls: () => fetchCalls, viewState, fail: () => { fail = true; } };
 }
 test('reads Inbox and Spam from authenticated model, with folder-independent RFC identities', async () => {
   const h = await harness();
@@ -64,7 +74,7 @@ test('moving mail journals identity before changing UID and retains same RFC ID'
   assert.ok(spam.knownIds.includes('mid:1@example.com'));
 });
 test('failed refresh does not publish an empty snapshot', async () => {
-  const h = await harness(); const count = h.posts.length;
+  const h = await harness({ background: true }); const count = h.posts.length;
   h.fail(); h.timers[0](); await h.flush();
   assert.equal(h.posts.length, count);
 });
@@ -96,4 +106,34 @@ test('streaming identity lookup cancels body download after RFC headers', async 
   assert.equal(h.posts.length, 2);
   assert.equal(h.calls(), 0);
   assert.equal(canceled, 2);
+});
+
+test('foreground timers and push events preserve the open email, selected rows and draft', async () => {
+  const h = await harness({ simulateDestructiveRefresh: true });
+  for (let i = 0; i < 10; i++) {
+    h.timers[0]();
+    h.events.PUSH_NOTIFICATIONS_MESSAGE({ folder: 'SU5CT1g' });
+    h.events.VIEWPORT_UPDATED({ folder_id: 'SU5CT1g' });
+    await h.flush();
+  }
+  assert.equal(h.fetchCalls(), 0);
+  assert.equal(h.viewState.route, '/messages/SU5CT1g/123');
+  assert.deepEqual([...h.viewState.selected], ['1']);
+  assert.equal(h.viewState.draft, 'texto por enviar');
+});
+test('only a dedicated background page may refresh the SAPO model', async () => {
+  const h = await harness({ background: true });
+  assert.equal(h.fetchCalls(), 2);
+  assert.equal(h.events.VIEWPORT_UPDATED, undefined);
+  h.timers[0](); await h.flush();
+  assert.equal(h.fetchCalls(), 4);
+});
+test('an unvisited Spam folder is not created by the foreground monitor', async () => {
+  const h = await harness();
+  delete h.rows.U3BhbQ;
+  const before = h.posts.length;
+  h.timers[0](); await h.flush();
+  assert.equal(h.posts.length, before + 1);
+  assert.equal(h.posts.at(-1).folder, 'INBOX');
+  assert.equal(h.fetchCalls(), 0);
 });

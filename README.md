@@ -1,7 +1,7 @@
-# Central de Emails — v0.9.13 — anexos SAPO e ícone original
+# Central de Emails — v0.9.14 — leitura estável e ícone ajustado
 
 Projeto Android completo para carregar no repositório existente.
-Identificador: **pt.caixa6**. Versão: **0.9.13**. Código de versão: **24**.
+Identificador: **pt.caixa6**. Versão: **0.9.14**. Código de versão: **25**.
 
 ## Carregar no GitHub
 
@@ -62,3 +62,21 @@ Não são pedidas permissões gerais de acesso ao armazenamento.
 
 O ícone vermelho com envelope branco já está incluído. Não é necessário instalar
 a v0.9.12 antes desta atualização.
+
+## Leitura e seleção estáveis na v0.9.14
+
+- Retirado o temporizador de recuperação que recarregava a página visível quando
+  o monitor demorava a comunicar, confundindo ausência de contagem com erro de rede.
+- Cada conta mantém uma página de navegação própria. Voltar ao separador não
+  carrega novamente a Caixa de Entrada.
+- As verificações em segundo plano usam páginas distintas, no mesmo contexto de
+  login. Não navegam nem recarregam a página onde o utilizador está a trabalhar.
+- Na página de navegação, o monitor observa apenas os dados já existentes. Não
+  solicita atualizações ao modelo que pudesse retirar seleções ou interromper
+  a leitura/composição. Entrada e Spam continuam a ser verificados em segundo plano.
+- Para atualizar manualmente: manter premido o separador da conta SAPO e escolher
+  **Atualizar esta conta**. Essa é uma ação explícita que volta à Caixa de Entrada.
+- Ícone com envelope menor e mais área vermelha, reutilizando o PNG original.
+
+Para esta atualização basta substituir a pasta **app** completa no repositório e
+iniciar uma execução nova em Actions. Não desinstalar a aplicação no telemóvel.
