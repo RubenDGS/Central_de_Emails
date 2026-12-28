@@ -107,7 +107,7 @@ class Caixa6App : Application(), Configuration.Provider {
     private val unreadCounts =
         linkedMapOf<String, Int>()
 
-    private val sapoCountObservedAt = mutableMapOf<String, Long>()
+    private val sapoBadgePolicy = SapoBadgePolicy()
 
     private val unreadListeners =
         mutableSetOf<UnreadListener>()
@@ -117,6 +117,8 @@ class Caixa6App : Application(), Configuration.Provider {
      * Serve para distinguir uma página SAPO carregada de uma página de erro
      * do GeckoView (DNS/rede/etc.).
      */
+    private val sapoChecks = SapoCheckProgress()
+
     private val sapoLastStateAt =
         mutableMapOf<String, Long>()
 
@@ -456,10 +458,29 @@ class Caixa6App : Application(), Configuration.Provider {
                             sender: WebExtension.MessageSender
                         ): GeckoResult<Any>? {
 
+                            // Bind every counter/journal update to the actual top-level
+                            // sender session. Never infer ownership from the selected tab.
+                            if (sender.session !== session || !sender.isTopLevel ||
+                                !sapoSessions.owns(accountId, sender.session)) return null
+
                             if (nativeApp == "sapoMonitor" && message is JSONObject &&
                                 message.optString("type") == "sapo_context") {
                                 return GeckoResult.fromValue<Any>(JSONObject().put("background",
-                                    monitoringSessions[accountId] === session))
+                                    monitoringSessions[accountId] === session).put("checkToken",
+                                    sapoChecks.currentToken(accountId) ?: ""))
+                            }
+
+                            if (nativeApp == "sapoMonitor" && message is JSONObject &&
+                                message.optString("type") == "sapo_cycle") {
+                                val checked = message.optJSONArray("checkedFolders")
+                                val folders = checked?.let { values ->
+                                    (0 until values.length()).map { values.optString(it) }.toSet()
+                                } ?: emptySet()
+                                if (monitoringSessions[accountId] === session &&
+                                    folders.containsAll(setOf("INBOX", "SPAM"))) {
+                                    sapoChecks.complete(accountId, message.optString("checkToken"))
+                                }
+                                return null
                             }
 
                             if (nativeApp == "sapoMonitor" && message is JSONObject &&
@@ -469,13 +490,16 @@ class Caixa6App : Application(), Configuration.Provider {
                                 val value = message.opt("unread") as? Number
                                 val count = value?.toDouble()
                                 val observedAt = message.optLong("observedAt", -1L)
+                                val fromSidebar = message.optString("source") == "sidebar"
                                 if (observedAt >= 0L && message.optString("folder") == "INBOX" && count != null &&
                                     count.isFinite() && count >= 0 && count <= Int.MAX_VALUE &&
                                     count == count.toInt().toDouble()) {
                                     handler.post {
-                                        if ((sessions[accountId] === session || monitoringSessions[accountId] === session) &&
-                                            observedAt >= (sapoCountObservedAt[accountId] ?: 0L)) {
-                                            sapoCountObservedAt[accountId] = observedAt
+                                        val browsing = sessions[accountId] === session
+                                        val owned = browsing || monitoringSessions[accountId] === session
+                                        if (owned && (!fromSidebar || browsing) &&
+                                            sapoBadgePolicy.accept(accountId, observedAt, fromSidebar,
+                                                SystemClock.elapsedRealtime())) {
                                             val confirmed = count.toInt()
                                             val changed = unreadCounts[accountId] != confirmed
                                             unreadCounts[accountId] = confirmed
@@ -558,7 +582,8 @@ class Caixa6App : Application(), Configuration.Provider {
                                             message.optBoolean("suppress"),
                                             message.optJSONArray("knownIds")?.let { known ->
                                                 (0 until known.length()).map { known.optString(it) }.toSet()
-                                            } ?: emptySet()
+                                            } ?: emptySet(),
+                                            message.optBoolean("complete", true)
                                         )
                                     }
                                 }
@@ -584,8 +609,10 @@ class Caixa6App : Application(), Configuration.Provider {
         unreadIds: Set<String> = emptySet(),
         folder: String = "INBOX",
         suppress: Boolean = false,
-        knownIds: Set<String> = emptySet()
+        knownIds: Set<String> = emptySet(),
+        complete: Boolean = true
     ) {
+        if (folder !in setOf("INBOX", "SPAM")) return
         val prefs = getSharedPreferences("central-emails", MODE_PRIVATE)
         val baselineKey = "sapo_baseline_v0911_${accountId}_$folder"
         val seenKey = "sapo_seen_v0911_$accountId"
@@ -597,7 +624,7 @@ class Caixa6App : Application(), Configuration.Provider {
         val fresh = decision.arrivals
         // Persist before dispatch: refresh/restart cannot repeat the alert.
         val saved = prefs.edit().putStringSet(seenKey, decision.seen)
-            .putBoolean(baselineKey, true).commit()
+            .putBoolean(baselineKey, initialized || complete).commit()
         if (!saved || !initialized || suppress || fresh.isEmpty()) return
         val folderLabel = if (folder == "SPAM") "Spam" else "Caixa de Entrada"
         showAccountNotification(accountId,
@@ -787,33 +814,29 @@ class Caixa6App : Application(), Configuration.Provider {
                 val account = accounts[index]
                 val session = try { getOrCreateMonitoringSession(account) }
                     catch (_: Exception) { next(index + 1); return }
-                val before = sapoLastStateAt[account.id] ?: 0L
+                val token = sapoChecks.begin(account.id)
+                val started = SystemClock.elapsedRealtime()
                 try {
-                    setHint(account.id, 20_000L)
                     session.setActive(true)
-                    // This is a separate, never-displayed page in the same login context.
+                    // Separate page: never reload the account the user is reading.
                     session.loadUri(account.url)
                 } catch (_: Exception) {
                     deactivateMonitoringSession(account.id, session)
                     next(index + 1)
                     return
                 }
-                handler.postDelayed({
+                fun awaitCycle() {
                     if (monitoringSessions[account.id] !== session) {
                         next(index + 1)
-                        return@postDelayed
+                        return
                     }
-                    if ((sapoLastStateAt[account.id] ?: 0L) > before || !hasValidatedNetwork()) {
+                    if (sapoChecks.shouldFinish(account.id, token, started,
+                            SystemClock.elapsedRealtime()) || !hasValidatedNetwork()) {
                         deactivateMonitoringSession(account.id, session)
                         next(index + 1)
-                        return@postDelayed
-                    }
-                    try { session.reload() } catch (_: Exception) { }
-                    handler.postDelayed({
-                        deactivateMonitoringSession(account.id, session)
-                        next(index + 1)
-                    }, 4_500L)
-                }, 6_500L)
+                    } else handler.postDelayed({ awaitCycle() }, 500L)
+                }
+                handler.postDelayed({ awaitCycle() }, 500L)
             }
             next(0)
         }
@@ -1572,6 +1595,12 @@ class Caixa6App : Application(), Configuration.Provider {
                 NotificationManager::class.java
             )
 
+        // A disabled OS permission/channel cannot be bypassed by the app.
+        if (!manager.areNotificationsEnabled() ||
+            (Build.VERSION.SDK_INT >= 33 && checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS) !=
+                android.content.pm.PackageManager.PERMISSION_GRANTED) ||
+            manager.getNotificationChannel("mail")?.importance == NotificationManager.IMPORTANCE_NONE) return
+
         val label =
             accountLabel(accountId)
 
@@ -1634,9 +1663,7 @@ class Caixa6App : Application(), Configuration.Provider {
                     pendingIntent
                 )
                 .setAutoCancel(true)
-                .setGroup(
-                    "central_mail_$accountId"
-                )
+                .setCategory(Notification.CATEGORY_EMAIL)
                 .build()
 
         manager.notify(

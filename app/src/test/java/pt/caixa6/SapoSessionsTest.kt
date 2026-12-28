@@ -71,4 +71,30 @@ class SapoSessionsTest {
         }
         assertEquals(6, tabs.toSet().size)
     }
+    @Test fun leonorMessagesNeverBelongToRitaEvenIfRitaWasPreviouslySelected() {
+        val store = SapoSessions<Page>()
+        val rita = store.getOrCreate("rita", false) { Page() }
+        val leonor = store.getOrCreate("leonor", false) { Page() }
+        assertTrue(store.owns("rita", rita))
+        assertTrue(store.owns("leonor", leonor))
+        assertFalse(store.owns("rita", leonor))
+        assertFalse(store.owns("leonor", rita))
+        assertFalse(store.owns("rita", null))
+    }
+
+    @Test fun backgroundSourcesAlsoRemainBoundToTheirOwnAccount() {
+        val store = SapoSessions<Page>()
+        val monitor = store.getOrCreate("leonor", true) { Page() }
+        assertTrue(store.owns("leonor", monitor))
+        assertFalse(store.owns("rita", monitor))
+    }
+
+    @Test fun replacedSessionsCannotContinueUpdatingAccountCounters() {
+        val store = SapoSessions<Page>()
+        val old = store.getOrCreate("rita", false) { Page() }
+        store.forget("rita", false, old)
+        val current = store.getOrCreate("rita", false) { Page() }
+        assertFalse(store.owns("rita", old))
+        assertTrue(store.owns("rita", current))
+    }
 }

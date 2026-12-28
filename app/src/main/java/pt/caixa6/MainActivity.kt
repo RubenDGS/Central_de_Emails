@@ -12,6 +12,9 @@ import android.view.Gravity
 import android.view.View
 import android.view.WindowInsets
 import android.widget.Button
+import android.widget.TextView
+import android.app.NotificationManager
+import android.provider.Settings
 import android.widget.LinearLayout
 import androidx.activity.ComponentActivity
 import androidx.activity.result.IntentSenderRequest
@@ -33,6 +36,7 @@ class MainActivity :
     private lateinit var tabRow: LinearLayout
     private lateinit var contentHolder: LinearLayout
     private lateinit var gmailPanel: GmailPanel
+    private lateinit var notificationStatus: TextView
 
     private val accountButtons =
         linkedMapOf<String, Button>()
@@ -41,6 +45,11 @@ class MainActivity :
         GeckoSession? = null
 
     private val sapoFilePicker = SapoFilePicker(this)
+
+    private val notificationPermissionLauncher =
+        registerForActivityResult(ActivityResultContracts.RequestPermission()) {
+            refreshNotificationStatus()
+        }
 
     private val attachmentLauncher =
         registerForActivityResult(
@@ -382,6 +391,27 @@ class MainActivity :
                 LinearLayout.LayoutParams.WRAP_CONTENT
             )
         )
+
+        notificationStatus = TextView(this).apply {
+            text = "Notificações desativadas — tocar para ativar"
+            textSize = 13f
+            setTextColor(Color.rgb(127, 0, 0))
+            setBackgroundColor(Color.rgb(255, 243, 224))
+            setPadding(dp(12), dp(10), dp(12), dp(10))
+            visibility = View.GONE
+            setOnClickListener {
+                val manager = getSystemService(NotificationManager::class.java)
+                val appBlocked = !manager.areNotificationsEnabled() ||
+                    (Build.VERSION.SDK_INT >= 33 && checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) !=
+                        PackageManager.PERMISSION_GRANTED)
+                val channelBlocked = !appBlocked && manager.getNotificationChannel("mail")?.importance == NotificationManager.IMPORTANCE_NONE
+                startActivity(Intent(if (channelBlocked) Settings.ACTION_CHANNEL_NOTIFICATION_SETTINGS else
+                    Settings.ACTION_APP_NOTIFICATION_SETTINGS).putExtra(Settings.EXTRA_APP_PACKAGE, packageName)
+                    .putExtra(Settings.EXTRA_CHANNEL_ID, "mail"))
+            }
+        }
+        root.addView(notificationStatus, LinearLayout.LayoutParams(
+            LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT))
 
         root.addView(
             contentHolder,
@@ -754,6 +784,7 @@ class MainActivity :
         super.onResume()
 
         refreshAllButtons()
+        refreshNotificationStatus()
 
         if (
             app.selectedAccountId !=
@@ -984,6 +1015,16 @@ class MainActivity :
         )
     }
 
+    private fun refreshNotificationStatus() {
+        if (!::notificationStatus.isInitialized) return
+        val manager = getSystemService(NotificationManager::class.java)
+        val blocked = !manager.areNotificationsEnabled() ||
+            (Build.VERSION.SDK_INT >= 33 && checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) !=
+                PackageManager.PERMISSION_GRANTED) ||
+            manager.getNotificationChannel("mail")?.importance == NotificationManager.IMPORTANCE_NONE
+        notificationStatus.visibility = if (blocked) View.VISIBLE else View.GONE
+    }
+
     private fun requestNotificationPermission() {
         if (
             Build.VERSION.SDK_INT >=
@@ -993,12 +1034,7 @@ class MainActivity :
             ) !=
             PackageManager.PERMISSION_GRANTED
         ) {
-            requestPermissions(
-                arrayOf(
-                    Manifest.permission.POST_NOTIFICATIONS
-                ),
-                100
-            )
+            notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
         }
     }
 

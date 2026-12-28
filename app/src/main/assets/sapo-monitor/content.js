@@ -1,15 +1,21 @@
 (() => {
   const norm = v => String(v || '').replace(/\s+/g, ' ').trim().toLowerCase();
+  let monitorBackground;
+  let lastSidebarCount;
+  let lastSidebarAt = 0;
   window.addEventListener('message', event => {
     const data = event.data;
     if (event.source !== window || event.origin !== location.origin ||
         data?.channel !== 'central-emails-0911') return;
-    if (!['sapo_state', 'sapo_known', 'sapo_count'].includes(data.type)) return;
-    if (data.type !== 'sapo_known' && !['INBOX', 'SPAM'].includes(data.folder)) return;
+    if (!['sapo_state', 'sapo_known', 'sapo_count', 'sapo_cycle'].includes(data.type)) return;
+    if (!['sapo_known', 'sapo_cycle'].includes(data.type) && !['INBOX', 'SPAM'].includes(data.folder)) return;
     if (data.type === 'sapo_count' && (!Number.isInteger(data.unread) || data.unread < 0 || data.unread > 2147483647)) return;
     if (data.type === 'sapo_count' && (!Number.isSafeInteger(data.observedAt) || data.observedAt < 0)) return;
     const clean = {
       type: data.type, folder: data.folder,
+      complete: data.complete !== false,
+      checkToken: typeof data.checkToken === 'string' ? data.checkToken : '',
+      checkedFolders: (Array.isArray(data.checkedFolders) ? data.checkedFolders : []).filter(folder => ['INBOX', 'SPAM'].includes(folder)),
       unread: Math.max(0, Number(data.unread) || 0),
       observedAt: data.observedAt,
       unreadIds: (Array.isArray(data.unreadIds) ? data.unreadIds : []).filter(id => typeof id === 'string' && id.startsWith('mid:')),
@@ -18,19 +24,53 @@
     };
     browser.runtime.sendNativeMessage('sapoMonitor', clean).catch(() => {});
   });
-  function injectBridge(background) {
+  function syncInboxFromSidebar() {
+    if (typeof monitorBackground !== 'boolean') return;
+    // Independent of the page's module loader and message identities. Read only
+    // the real Inbox link, never the active folder, Trash badge or account total.
+    const mainIds = new Set(['SU5CT1g', 'RW52aWFkb3M', 'TGl4bw', 'UmFzY3VuaG9z', 'U3BhbQ']);
+    const found = new Map();
+    for (const link of document.querySelectorAll('#sidebarMenu nav .folder > a[href]')) {
+      let url;
+      try { url = new URL(link.getAttribute('href'), location.href); } catch (_) { continue; }
+      if (url.origin !== location.origin || !link.querySelector('.menu-title')) continue;
+      const route = url.hash.startsWith('#/') ? url.hash.slice(1).split('?')[0] : url.pathname;
+      const id = route.match(/(?:^|\/)messages\/([^/]+)\/?$/)?.[1];
+      if (mainIds.has(id)) found.set(id, link);
+    }
+    // Incomplete/login/loading markup is unknown, not an empty Inbox.
+    if (found.size !== mainIds.size) return;
+    const badge = found.get('SU5CT1g').querySelector(':scope > .counter');
+    const text = badge?.textContent?.trim();
+    if (badge && !/^\d+$/.test(text || '')) return;
+    const unread = badge ? Number(text) : 0;
+    if (!Number.isSafeInteger(unread) || unread < 0 || unread > 2147483647) return;
+    if (unread === lastSidebarCount && Date.now() - lastSidebarAt < 10000) return;
+    lastSidebarCount = unread;
+    lastSidebarAt = Date.now();
+    browser.runtime.sendNativeMessage('sapoMonitor', { type: 'sapo_count', folder: 'INBOX', source: monitorBackground ? 'sidebar_background' : 'sidebar',
+      unread, observedAt: lastSidebarAt }).catch(() => { lastSidebarAt = 0; });
+  }
+  function injectBridge(background, checkToken) {
     const bridge = document.createElement('script');
     bridge.src = browser.runtime.getURL('page-bridge.js');
     bridge.dataset.centralBackground = background ? '1' : '0';
+    bridge.dataset.centralCheckToken = typeof checkToken === 'string' ? checkToken : '';
     bridge.onload = () => bridge.remove();
     document.documentElement.appendChild(bridge);
   }
   function connectMonitor(attempt = 0) {
     browser.runtime.sendNativeMessage('sapoMonitor', { type: 'sapo_context' })
-      .then(context => injectBridge(context?.background === true))
+      .then(context => {
+        if (typeof context?.background !== 'boolean') throw new Error('SAPO native context is not ready');
+        monitorBackground = context?.background === true;
+        syncInboxFromSidebar();
+        injectBridge(monitorBackground, context?.checkToken);
+      })
       .catch(() => {
-        if (attempt < 5) setTimeout(() => connectMonitor(attempt + 1), 500);
-        else injectBridge(false); // Missing context must NEVER enable mutating polling.
+        // Slow Gecko/extension startup must not permanently misclassify the
+        // worker page as a browsing tab. Wait for an explicit native role.
+        if (attempt < 60) setTimeout(() => connectMonitor(attempt + 1), attempt < 5 ? 500 : 1000);
       });
   }
   connectMonitor();
@@ -319,6 +359,7 @@
     }
   }
 
+  syncInboxFromSidebar();
   installContactSearchFix();
   improveComposerScroll();
   improveComposerControls();
@@ -331,7 +372,7 @@
 
       window.__centralEmailsContactsTimer =
         setTimeout(
-          () => { installContactSearchFix(); improveComposerScroll(); improveComposerControls(); },
+          () => { syncInboxFromSidebar(); installContactSearchFix(); improveComposerScroll(); improveComposerControls(); },
           250
         );
     });
@@ -354,5 +395,5 @@
     }
   );
 
-  setInterval(() => { installContactSearchFix(); improveComposerScroll(); improveComposerControls(); }, 1500);
+  setInterval(() => { syncInboxFromSidebar(); installContactSearchFix(); improveComposerScroll(); improveComposerControls(); }, 1500);
 })();

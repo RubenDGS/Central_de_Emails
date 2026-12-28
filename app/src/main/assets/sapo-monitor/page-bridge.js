@@ -1,15 +1,21 @@
 /* SAPO v7 adapter. Uses the webmail's own authenticated service and models;
  * never reads, exports or changes login tokens, passwords or signatures. */
 (() => {
-  if (window.__centralEmailsBridge0915) return;
-  window.__centralEmailsBridge0915 = true;
+  if (window.__centralEmailsBridge0918) return;
+  window.__centralEmailsBridge0918 = true;
   const background = typeof document !== 'undefined' &&
     document.currentScript?.dataset?.centralBackground === '1';
+  const checkToken = typeof document !== 'undefined' ? String(document.currentScript?.dataset?.centralCheckToken || '') : '';
   const folders = { SU5CT1g: 'INBOX', U3BhbQ: 'SPAM' };
   const storeKey = 'centralEmails.messageIdentity.v0911';
   let cache;
   try { cache = JSON.parse(sessionStorage.getItem(storeKey) || '{}'); } catch (_) { cache = {}; }
-  const save = () => sessionStorage.setItem(storeKey, JSON.stringify(cache));
+  const save = () => { try { sessionStorage.setItem(storeKey, JSON.stringify(cache)); } catch (_) { /* Keep in-memory identities. */ } };
+  const readRowsKey = 'centralEmails.readRows.v0918';
+  let readRows;
+  try { readRows = new Set(JSON.parse(sessionStorage.getItem(readRowsKey) || '[]')); } catch (_) { readRows = new Set(); }
+  const rowKey = (folder, row) => `${folder}:${row.id}:${row.date?.raw || ''}:${row.size || ''}`;
+  const saveReadRows = () => { try { sessionStorage.setItem(readRowsKey, JSON.stringify([...readRows])); } catch (_) { } };
   let running = false;
   let pending = false;
   let controller;
@@ -85,7 +91,7 @@
   }
   const moved = new Set();
   async function identity(folder, row) {
-    const key = `${folder}:${row.id}:${row.date?.raw || ''}:${row.size || ''}`;
+    const key = rowKey(folder, row);
     if (cache[key]) return cache[key];
     const source = await identitySource(folder, row);
     if (typeof source !== 'string') return null;
@@ -104,44 +110,77 @@
     if (running) { pending = true; return; }
     if (!controller) return;
     running = true;
+    const checkedFolders = [];
+    const readSeeds = [];
     try {
       for (const [folder, label] of Object.entries(folders)) {
-        if (background) {
-          if (!await controller.fetchMessagesBackground(folder, 'central_emails_monitor')) continue;
-        } else if (!controller.mailboxes.viewport.exists(folder)) {
-          continue; // Observe existing data only; never create or refresh a visible viewport.
-        }
-        const viewport = controller.mailboxes.viewport.get(folder);
-        if (viewport.error) continue;
-        const rows = Array.from(viewport.items || []);
-        const unread = [];
-        // Seed identities of read mail too, so marking unread never invents mail.
-        const knownRead = [];
-        let unresolved = false;
-        for (let i = 0; i < rows.length; i += 4) {
-          await Promise.all(rows.slice(i, i + 4).map(async row => {
-            const id = await identity(folder, row);
-            if (!id) { unresolved = true; return; }
-            (row.flags.read ? knownRead : unread).push(id);
-          }));
-        }
-        if (unresolved) continue;
-        window.postMessage({ channel: 'central-emails-0911', type: 'sapo_state',
-          folder: label, unread: rows.filter(row => !row.flags.read).length,
-          unreadIds: [...new Set(unread)], knownIds: [...new Set([...moved, ...knownRead])],
-          suppress: false }, location.origin);
+        try {
+          if (background) {
+            if (!await controller.fetchMessagesBackground(folder, 'central_emails_monitor')) continue;
+          } else if (!controller.mailboxes.viewport.exists(folder)) continue;
+          const viewport = controller.mailboxes.viewport.get(folder);
+          if (viewport.error) continue;
+          // Background cache updates can contain indexed records outside the
+          // visible sorted slice. Never mistake an unrendered slice for empty mail.
+          const unique = new Map();
+          for (const row of [...Object.values(viewport.index || {}), ...Array.from(viewport.items || [])]) {
+            if (row?.id != null && typeof row.flags?.read === 'boolean') unique.set(String(row.id), row);
+          }
+          const rows = [...unique.values()];
+          if (viewport.count > 0 && rows.length === 0) continue;
+          const unreadRows = rows.filter(row => !row.flags.read);
+          const alreadyRead = rows.filter(row => row.flags.read);
+          for (const row of alreadyRead) readRows.add(rowKey(folder, row));
+          saveReadRows();
+          const unread = [], knownRead = [];
+          let unresolved = false;
+          const publish = complete => window.postMessage({ channel: 'central-emails-0911', type: 'sapo_state',
+            folder: label, unread: unreadRows.length, unreadIds: [...new Set(unread)],
+            knownIds: [...new Set([...moved, ...knownRead])], suppress: false, complete }, location.origin);
+          if (unreadRows.length === 0) publish(true);
+          for (let i = 0; i < unreadRows.length; i += 4) {
+            await Promise.all(unreadRows.slice(i, i + 4).map(async row => {
+              try {
+                const id = await identity(folder, row);
+                if (!id) { unresolved = true; return; }
+                unread.push(id);
+                if (readRows.has(rowKey(folder, row))) knownRead.push(id);
+              } catch (_) { unresolved = true; }
+            }));
+            // Valid new arrivals must not wait behind old/read message lookups.
+            if (unread.length > 0) publish(!unresolved && i + 4 >= unreadRows.length);
+          }
+          if (!unresolved) checkedFolders.push(label);
+          // Seed cached read identities and at most one new read batch per cycle.
+          // A single unavailable read message cannot block either folder's alerts.
+          const cachedRead = alreadyRead.filter(row => cache[rowKey(folder, row)]);
+          const uncachedRead = alreadyRead.filter(row => !cache[rowKey(folder, row)]).slice(0, 4);
+          readSeeds.push(async () => {
+            await Promise.all([...cachedRead, ...uncachedRead].map(async row => {
+              try { const id = await identity(folder, row); if (id) knownRead.push(id); } catch (_) { }
+            }));
+            if (knownRead.length) window.postMessage({ channel: 'central-emails-0911', type: 'sapo_known',
+              knownIds: [...new Set(knownRead)] }, location.origin);
+          });
+        } catch (_) { /* A failed folder must not abort the other folder. */ }
       }
-    } catch (_) {
-      // A failed request is not an empty mailbox; preserve the last good state.
+      // Both folders publish new arrivals before any slow old-read seeding.
+      await Promise.all(readSeeds.map(seed => seed()));
     } finally {
       running = false;
+      window.postMessage({ channel: 'central-emails-0911', type: 'sapo_cycle',
+        checkToken, checkedFolders }, location.origin);
       if (pending) { pending = false; setTimeout(poll, 1000); }
     }
   }
+  let installed = false;
   function install(require) {
+    if (installed) return true;
     const candidate = require(3045)?.A;
     const events = require(6535)?.A;
-    if (!candidate?.fetchMessageSource || !candidate?.fetchMessagesBackground || !events?.on) return;
+    if (!candidate?.fetchMessageSource || !candidate?.fetchMessagesBackground || !candidate?.mailboxes?.viewport?.get || !events?.on) return false;
+    // Optional compose adaptation must never disable the mail monitor.
+    try {
     const RecipientCollection = require(8157)?.A;
     if (RecipientCollection?.prototype?.getRecipients) {
       const proto = RecipientCollection.prototype;
@@ -156,6 +195,7 @@
         return originalRecipients.call(this);
       };
     }
+    } catch (_) { /* Unknown compose API: continue monitoring. */ }
     controller = candidate;
     countService = require(1029)?.A;
     countEndpoint = require(3023)?.A?.client?.endpoints?.imp_services;
@@ -201,17 +241,27 @@
     if (!background) {
       events.on([['VIEWPORT_UPDATED', event => { if (folders[event.folder_id]) poll(); }]]);
     }
+    installed = true;
     refreshCounts();
     poll();
     setInterval(async () => { await Promise.all([refreshCounts(), poll()]); }, 30000);
+    return true;
   }
+  let loader;
+  let attempts = 0;
   function start() {
-    const chunks = window.webpackChunksapo_mail_v7;
-    if (!chunks?.push) return setTimeout(start, 1000);
-    // Capture the running loader; do not ship or copy SAPO source code.
-    chunks.push([[`central-emails-${Date.now()}`], {}, require => {
-      try { install(require); } catch (_) { /* Unknown SAPO version: fail silent. */ }
-    }]);
+    if (installed || attempts++ >= 45) return;
+    try {
+      if (loader) { if (install(loader)) return; }
+      else {
+        const chunks = window.webpackChunksapo_mail_v7;
+        if (chunks?.push) chunks.push([[`central-emails-${Date.now()}`], {}, require => {
+          loader = require;
+          try { install(require); } catch (_) { /* Retry during application bootstrap. */ }
+        }]);
+      }
+    } catch (_) { /* The SPA may still be loading its modules. */ }
+    if (!installed) setTimeout(start, 1000);
   }
   start();
 })();

@@ -14,6 +14,9 @@ internal class SapoSessions<T : Any> {
         return bucket[accountId] ?: create().also { bucket[accountId] = it }
     }
 
+    fun owns(accountId: String, page: T?): Boolean =
+        page != null && (browsing[accountId] === page || monitoring[accountId] === page)
+
     fun needsInitialLoad(page: T): Boolean = loaded.add(page)
 
     fun forget(accountId: String, background: Boolean, expected: T): Boolean {

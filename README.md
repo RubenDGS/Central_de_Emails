@@ -1,7 +1,7 @@
-# Central de Emails — v0.9.16 — leitor Gmail com menus acessíveis
+# Central de Emails — v0.9.18 — contadores e notificações SAPO
 
 Projeto Android completo para carregar no repositório existente.
-Identificador: **pt.caixa6**. Versão: **0.9.16**. Código de versão: **27**.
+Identificador: **pt.caixa6**. Versão: **0.9.18**. Código de versão: **29**.
 
 ## Carregar no GitHub
 
@@ -78,21 +78,57 @@ a v0.9.12 antes desta atualização.
   **Atualizar esta conta**. Essa é uma ação explícita que volta à Caixa de Entrada.
 - Ícone com envelope menor e mais área vermelha, reutilizando o PNG original.
 
-## Contador SAPO na v0.9.15
+## Contadores SAPO na v0.9.17
 
-O número no separador usa agora o total confirmado pelo servidor SAPO para a
-Caixa de Entrada. Deixou de depender da identificação individual das mensagens
-ou da parte da lista que está carregada. Um total zero é guardado e retira o
-número do separador; falhas de rede não são interpretadas como caixa vazia.
+Cada separador conta apenas os não lidos da Caixa de Entrada da respetiva conta.
+O Lixo, Enviados, Rascunhos e Spam não são somados a esse número.
+As notificações continuam limitadas a emails novos na Entrada e no Spam.
+Mensagens no Lixo não geram notificações.
 
-A consulta das contagens usa o pedido de totais por pasta do próprio SAPO.
-Não pede atualização da lista, não recarrega a página, não altera os emails nem
-retira seleções. Respostas que o SAPO já recebe ao ler/apagar mensagens também
-atualizam o contador. O Spam continua monitorizado para notificações, mas não
-é somado ao número do separador, preservando o comportamento anterior.
+A extensão lê agora diretamente o contador do link exato da Caixa de Entrada no
+menu do SAPO. Não usa a pasta atualmente aberta nem soma os contadores do menu.
+Só aceita o menu principal completo; a ausência do contador nesse link significa
+zero. Não interpreta uma página de login ou marcação incompleta como caixa vazia.
+Esta leitura é independente dos módulos internos e da identificação RFC das mensagens.
 
-Mantidos os anexos, o ícone com envelope menor e mais área vermelha, as contas,
-o identificador pt.caixa6 e a configuração de assinatura do GitHub.
+O menu da página de navegação tem prioridade enquanto estiver a comunicar. As
+consultas em segundo plano retomam a atualização quando essa página deixa de
+comunicar. A origem de cada mensagem é validada pela sessão real da conta,
+incluindo no registo de notificações; não é escolhida pelo separador selecionado.
+
+Depois de instalar como atualização, abrir uma vez Rita SAPO e Leonor SAPO para
+atualizar as contagens antigas guardadas. Não é necessário apagar mensagens,
+desinstalar a app nem limpar dados.
+
+## Notificações SAPO na v0.9.18
+
+- A falha ao consultar uma mensagem antiga/lida não interrompe os emails novos
+  da mesma pasta nem os da outra pasta monitorizada.
+- Emails não lidos são identificados primeiro. A consulta de mensagens antigas
+  tem orçamento limitado e ocorre depois da publicação da Entrada e do Spam.
+- Registos indexados são considerados mesmo sem uma lista visual ordenada.
+- Atualizações parciais preservam os IDs válidos, sem apagar o diário persistente
+  nem transformar uma falha de rede numa pasta vazia.
+- O monitor repete a ligação se o contexto nativo/módulos SAPO ainda não estiverem
+  prontos; não classifica definitivamente uma página de segundo plano como página visível.
+- O trabalho em segundo plano espera pelo fim do ciclo correto de ambas as pastas,
+  até 45 segundos por conta, sem o recarregamento prematuro de 6,5 segundos.
+- Um ciclo de outra conta ou anterior não encerra a verificação atual.
+- Gmail é verificado em paralelo para não esperar por uma verificação SAPO lenta.
+- Alertas autónomos, com a conta correta e o comando para a abrir. Retirado o
+  agrupamento sem resumo; a política persistente continua a impedir repetições.
+- O Lixo não entra na contagem nem nas notificações, mesmo com emails não lidos.
+- Se o Android bloquear as notificações/permissão/canal, aparece uma indicação
+  tocável na app para abrir as definições correspondentes. A app respeita as
+  opções de som, silêncio e permissões escolhidas no Android.
+
+A verificação periódica em segundo plano mantém o WorkManager de 15 minutos,
+sujeito à rede, bateria e agendamento do Android. Esta revisão não promete push
+instantâneo com a aplicação encerrada. O primeiro estado válido inicializa os
+emails antigos silenciosamente; as chegadas seguintes são notificadas uma vez.
+
+Esta versão inclui todas as alterações anteriores; não é necessário instalar
+separadamente a v0.9.17 antes desta atualização.
 
 ## Leitor Gmail na v0.9.16
 
