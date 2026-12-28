@@ -1,7 +1,7 @@
-# Central de Emails — v0.9.18 — contadores e notificações SAPO
+# Central de Emails — v0.9.19 — ligação SAPO e estado da conta
 
 Projeto Android completo para carregar no repositório existente.
-Identificador: **pt.caixa6**. Versão: **0.9.18**. Código de versão: **29**.
+Identificador: **pt.caixa6**. Versão: **0.9.19**. Código de versão: **30**.
 
 ## Carregar no GitHub
 
@@ -43,7 +43,7 @@ limpar os seus dados. Nenhuma chave privada é distribuída com o projeto.
 
 Os resultados de validação deste pacote estão em **VALIDACAO.md**. Os testes
 num telemóvel e com sessões SAPO/Gmail autenticadas são a validação funcional
-final prevista para o utilizador. A integração SAPO acompanha o cliente web v7.2.3
+final prevista para o utilizador. A integração SAPO acompanha o cliente web v7.2.5
 analisado e poderá precisar de adaptação se o SAPO alterar o webmail.
 
 ## Anexos SAPO nesta revisão
@@ -155,3 +155,26 @@ separadamente a v0.9.17 antes desta atualização.
 O workflow existente pode manter-se; as pastas e ficheiros ocultos do projeto
 estão incluídos no ZIP completo, mas não é necessário recarregá-los se a
 compilação anterior já funcionou.
+
+
+## Ligação SAPO na v0.9.19
+
+O monitor passa a usar uma ligação persistente ao Android com confirmação de
+cada pedido. Uma resposta que fique pendente tem um limite de espera; a ligação
+é refeita no pedido seguinte. A primeira navegação espera pela instalação da
+extensão e pelo registo do recetor Android. A extensão começa em document_end, sem esperar
+por imagens ou publicidade que mantenham o carregamento da página pendente.
+
+Cada mensagem continua associada à sessão real da conta. O contador usa apenas
+a Entrada; o Lixo não entra na contagem nem nas notificações. Os emails novos
+da Entrada e do Spam mantêm o diário que evita repetições.
+
+Para consultar o estado: manter premido o separador SAPO e escolher
+**Estado da conta**. A janela mostra a versão instalada, ligações ativas, último
+contacto, última contagem confirmada e última notificação. A consulta não
+recarrega a página. O estado não inclui passwords, conteúdo dos emails, tokens
+ou identificadores de mensagens.
+
+Esta revisão inclui todas as alterações anteriores. Instalar o APK como
+atualização, sem desinstalar a app nem limpar dados. Não é necessário instalar
+as versões intermédias.

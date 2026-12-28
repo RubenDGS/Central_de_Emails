@@ -4,6 +4,14 @@ const vm = require('node:vm');
 const fs = require('node:fs');
 const { webcrypto } = require('node:crypto');
 const source = fs.readFileSync(__dirname + '/../app/src/main/assets/sapo-monitor/page-bridge.js', 'utf8');
+function runContent(context) {
+  context.centralSapoNative = {
+    request: payload => context.browser.runtime.sendNativeMessage('sapoMonitor', payload),
+    send: payload => context.browser.runtime.sendNativeMessage('sapoMonitor', payload)
+  };
+  return vm.runInNewContext(fs.readFileSync(__dirname + '/../app/src/main/assets/sapo-monitor/content.js', 'utf8'), context);
+}
+
 async function harness(options = {}) {
   const posts = [], cycles = [], timers = [], memory = new Map();
   const rows = {
@@ -247,7 +255,7 @@ test('content bridge forwards confirmed zero and rejects invalid totals or forei
   const browser = { runtime: { getURL: value => value, sendNativeMessage: (_, message) => {
     messages.push(message); return Promise.resolve({ background: false });
   } } };
-  vm.runInNewContext(fs.readFileSync(__dirname + '/../app/src/main/assets/sapo-monitor/content.js', 'utf8'), {
+  runContent({
     window, document, browser, location: { origin: 'https://mail.sapo.pt' },
     MutationObserver: class { observe() {} }, setInterval: () => {}, setTimeout: () => {}, clearTimeout: () => {}
   });
@@ -316,7 +324,7 @@ function sidebarHarness(options = {}) {
     return Promise.resolve();
   } } };
   class Clock extends Date { static now() { return now; } }
-  vm.runInNewContext(fs.readFileSync(__dirname + '/../app/src/main/assets/sapo-monitor/content.js', 'utf8'), {
+  runContent({
     window, document, browser, URL, Date: Clock,
     location: { origin: 'https://mail.sapo.pt', href: 'https://mail.sapo.pt/v7/messages/TGl4bw' },
     MutationObserver: class { observe() {} }, setInterval: callback => intervals.push(callback), setTimeout: () => {}, clearTimeout: () => {}
@@ -471,7 +479,7 @@ test('a delayed native context never installs the worker page in foreground mode
     attempts++;
     return attempts === 1 ? undefined : { background: true, checkToken: 'late-worker' };
   } } };
-  vm.runInNewContext(fs.readFileSync(__dirname + '/../app/src/main/assets/sapo-monitor/content.js', 'utf8'), {
+  runContent({
     window: { addEventListener: () => {} }, document, browser, location: { origin: 'https://mail.sapo.pt' },
     MutationObserver: class { observe() {} }, setInterval: () => {}, setTimeout: cb => timers.push(cb), clearTimeout: () => {}
   });

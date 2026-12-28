@@ -1,7 +1,7 @@
 {
   "manifest_version": 2,
   "name": "Central de Emails - SAPO Monitor",
-  "version": "1.8",
+  "version": "1.9",
   "browser_specific_settings": {
     "gecko": {
       "id": "sapo-monitor@central-emails.local"
@@ -19,9 +19,10 @@
         "*://mail.sapo.pt/*"
       ],
       "js": [
+        "native-bridge.js",
         "content.js"
       ],
-      "run_at": "document_idle"
+      "run_at": "document_end"
     }
   ],
   "web_accessible_resources": [

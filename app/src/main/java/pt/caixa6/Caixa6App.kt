@@ -71,6 +71,12 @@ class Caixa6App : Application(), Configuration.Provider {
 
     private var runtime: GeckoRuntime? = null
     private var sapoExtension: WebExtension? = null
+    private var sapoInstallationFailed = false
+    private val pendingMonitorLoads = java.util.IdentityHashMap<GeckoSession, String>()
+
+    private val sapoPorts = java.util.IdentityHashMap<GeckoSession, WebExtension.Port>()
+    private val sapoHealth = mutableMapOf<String, SapoMonitorHealth>()
+    private fun health(accountId: String) = sapoHealth.getOrPut(accountId) { SapoMonitorHealth() }
 
     private val pendingMonitorSessions =
         mutableListOf<Pair<String, GeckoSession>>()
@@ -202,6 +208,9 @@ class Caixa6App : Application(), Configuration.Provider {
                 { extension ->
                     if (extension != null) {
                         sapoExtension = extension
+                        DEFAULT_ACCOUNTS.filter { it.id != "rita_gmail" }.forEach {
+                            health(it.id).extension = extension.metaData?.version ?: "instalada"
+                        }
 
                         val waiting =
                             pendingMonitorSessions.toList()
@@ -215,9 +224,13 @@ class Caixa6App : Application(), Configuration.Provider {
                                 extension
                             )
                         }
+                        releaseMonitorLoads()
                     }
                 },
                 { error ->
+                    sapoInstallationFailed = true
+                    releaseMonitorLoads()
+                    DEFAULT_ACCOUNTS.filter { it.id != "rita_gmail" }.forEach { health(it.id).extension = "falha de instalação" }
                     Log.e(
                         "CentralEmails",
                         "Erro ao instalar monitor SAPO",
@@ -236,8 +249,23 @@ class Caixa6App : Application(), Configuration.Provider {
     private fun getOrCreateMonitoringSession(account: Account): GeckoSession =
         sapoSessions.getOrCreate(account.id, true) { createSapoSession(account, true) }
 
+    private fun loadMonitoredPage(account: Account, session: GeckoSession) {
+        // Install the extension and bind the session delegate BEFORE the first
+        // navigation. Registering afterwards cannot instrument a loaded document.
+        if (sapoExtension != null || sapoInstallationFailed) session.loadUri(account.url)
+        else pendingMonitorLoads[session] = account.url
+    }
+
+    private fun releaseMonitorLoads() {
+        val waiting = pendingMonitorLoads.entries.map { it.key to it.value }
+        pendingMonitorLoads.clear()
+        waiting.forEach { (session, uri) ->
+            if (DEFAULT_ACCOUNTS.any { sapoSessions.owns(it.id, session) }) session.loadUri(uri)
+        }
+    }
+
     fun loadSapoAccountOnce(account: Account, session: GeckoSession) {
-        if (sapoSessions.needsInitialLoad(session)) session.loadUri(account.url)
+        if (sapoSessions.needsInitialLoad(session)) loadMonitoredPage(account, session)
     }
 
     fun reloadSapoAccount(account: Account) {
@@ -245,7 +273,7 @@ class Caixa6App : Application(), Configuration.Provider {
         val session = getOrCreateSession(account)
         sapoSessions.needsInitialLoad(session)
         // Explicit user action only; no timer can navigate a browsing tab.
-        session.loadUri(account.url)
+        loadMonitoredPage(account, session)
     }
 
     private fun createSapoSession(account: Account, background: Boolean): GeckoSession {
@@ -318,6 +346,7 @@ class Caixa6App : Application(), Configuration.Provider {
                             null
                         }
 
+                    parsed?.host?.let { health(account.id).host = it }
                     val scheme =
                         parsed
                             ?.scheme
@@ -452,6 +481,37 @@ class Caixa6App : Application(), Configuration.Provider {
                 .setMessageDelegate(
                     extension,
                     object : WebExtension.MessageDelegate {
+                        override fun onConnect(port: WebExtension.Port) {
+                            val receiver = this
+                            if (port.sender.session !== session || !port.sender.isTopLevel ||
+                                !sapoSessions.owns(accountId, session)) { port.disconnect(); return }
+                            sapoPorts.put(session, port)?.let { previous ->
+                                if (previous !== port) previous.disconnect()
+                            }
+                            health(accountId).connectedAt = SystemClock.elapsedRealtime()
+                            port.setDelegate(object : WebExtension.PortDelegate {
+                                override fun onPortMessage(message: Any, source: WebExtension.Port) {
+                                    val envelope = message as? JSONObject ?: return
+                                    val requestId = envelope.optString("requestId")
+                                    val payload = envelope.optJSONObject("payload") ?: return
+                                    if (requestId.isBlank()) return
+                                    fun reply(value: Any?, error: Boolean = false) {
+                                        try { source.postMessage(JSONObject().put("replyTo", requestId)
+                                            .put("payload", value ?: JSONObject.NULL).put("error", error)) }
+                                        catch (_: Exception) { }
+                                    }
+                                    try {
+                                        val result = receiver.onMessage("sapoMonitor", payload, source.sender)
+                                        if (result == null) reply(null)
+                                        else result.accept({ value -> reply(value) }, { _ -> reply(null, true) })
+                                    } catch (_: Exception) { reply(null, true) }
+                                }
+                                override fun onDisconnect(source: WebExtension.Port) {
+                                    if (sapoPorts[session] === source) sapoPorts.remove(session)
+                                }
+                            })
+                        }
+
                         override fun onMessage(
                             nativeApp: String,
                             message: Any,
@@ -462,6 +522,7 @@ class Caixa6App : Application(), Configuration.Provider {
                             // sender session. Never infer ownership from the selected tab.
                             if (sender.session !== session || !sender.isTopLevel ||
                                 !sapoSessions.owns(accountId, sender.session)) return null
+                            health(accountId).message(message as? JSONObject, SystemClock.elapsedRealtime())
 
                             if (nativeApp == "sapoMonitor" && message is JSONObject &&
                                 message.optString("type") == "sapo_context") {
@@ -501,6 +562,8 @@ class Caixa6App : Application(), Configuration.Provider {
                                             sapoBadgePolicy.accept(accountId, observedAt, fromSidebar,
                                                 SystemClock.elapsedRealtime())) {
                                             val confirmed = count.toInt()
+                                            health(accountId).count = confirmed
+                                            health(accountId).countAt = SystemClock.elapsedRealtime()
                                             val changed = unreadCounts[accountId] != confirmed
                                             unreadCounts[accountId] = confirmed
                                             saveUnread(accountId, confirmed)
@@ -595,6 +658,7 @@ class Caixa6App : Application(), Configuration.Provider {
                     "sapoMonitor"
                 )
         } catch (error: Exception) {
+            health(accountId).extension = "falha ao ligar o monitor"
             Log.e(
                 "CentralEmails",
                 "Erro no monitor $accountId",
@@ -679,6 +743,8 @@ class Caixa6App : Application(), Configuration.Provider {
 
     private fun forgetSession(accountId: String, session: GeckoSession, background: Boolean) {
         handler.post {
+            pendingMonitorLoads.remove(session)
+            sapoPorts.remove(session)?.disconnect()
             sapoSessions.forget(accountId, background, session)
             pendingMonitorSessions.removeAll { it.first == accountId && it.second === session }
         }
@@ -687,6 +753,15 @@ class Caixa6App : Application(), Configuration.Provider {
     fun selectAccount(accountId: String) {
         selectedAccountId = accountId
         setHint(accountId)
+    }
+
+    @Suppress("DEPRECATION")
+    fun getSapoStatus(accountId: String): String {
+        val version = packageManager.getPackageInfo(packageName, 0).versionName ?: "?"
+        val ports = sapoPorts.keys.count { sapoSessions.owns(accountId, it) }
+        return "Central de Emails $version\n${accountLabel(accountId)}\n" +
+            "Contador guardado: ${getUnread(accountId)}\n" +
+            health(accountId).describe(SystemClock.elapsedRealtime(), ports)
     }
 
     fun getUnread(accountId: String): Int =
@@ -796,6 +871,7 @@ class Caixa6App : Application(), Configuration.Provider {
     private fun deactivateMonitoringSession(accountId: String, session: GeckoSession) {
         // Rechecking ownership is mandatory for delayed worker callbacks.
         if (monitoringSessions[accountId] !== session) return
+        pendingMonitorLoads.remove(session)
         try { session.setActive(false) } catch (_: Exception) { }
     }
 
@@ -819,7 +895,7 @@ class Caixa6App : Application(), Configuration.Provider {
                 try {
                     session.setActive(true)
                     // Separate page: never reload the account the user is reading.
-                    session.loadUri(account.url)
+                    loadMonitoredPage(account, session)
                 } catch (_: Exception) {
                     deactivateMonitoringSession(account.id, session)
                     next(index + 1)
@@ -1673,6 +1749,7 @@ class Caixa6App : Application(), Configuration.Provider {
                 ).hashCode(),
             notification
         )
+        health(accountId).notificationAt = SystemClock.elapsedRealtime()
     }
 
     private fun createNotificationChannel() {

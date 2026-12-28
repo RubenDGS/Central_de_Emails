@@ -1,4 +1,5 @@
 (() => {
+  const native = globalThis.centralSapoNative;
   const norm = v => String(v || '').replace(/\s+/g, ' ').trim().toLowerCase();
   let monitorBackground;
   let lastSidebarCount;
@@ -22,7 +23,7 @@
       knownIds: (Array.isArray(data.knownIds) ? data.knownIds : []).filter(id => typeof id === 'string' && id.startsWith('mid:')),
       suppress: Boolean(data.suppress)
     };
-    browser.runtime.sendNativeMessage('sapoMonitor', clean).catch(() => {});
+    native.send(clean).catch(() => {});
   });
   function syncInboxFromSidebar() {
     if (typeof monitorBackground !== 'boolean') return;
@@ -48,7 +49,7 @@
     if (unread === lastSidebarCount && Date.now() - lastSidebarAt < 10000) return;
     lastSidebarCount = unread;
     lastSidebarAt = Date.now();
-    browser.runtime.sendNativeMessage('sapoMonitor', { type: 'sapo_count', folder: 'INBOX', source: monitorBackground ? 'sidebar_background' : 'sidebar',
+    native.send({ type: 'sapo_count', folder: 'INBOX', source: monitorBackground ? 'sidebar_background' : 'sidebar',
       unread, observedAt: lastSidebarAt }).catch(() => { lastSidebarAt = 0; });
   }
   function injectBridge(background, checkToken) {
@@ -60,7 +61,7 @@
     document.documentElement.appendChild(bridge);
   }
   function connectMonitor(attempt = 0) {
-    browser.runtime.sendNativeMessage('sapoMonitor', { type: 'sapo_context' })
+    native.request({ type: 'sapo_context' })
       .then(context => {
         if (typeof context?.background !== 'boolean') throw new Error('SAPO native context is not ready');
         monitorBackground = context?.background === true;

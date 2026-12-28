@@ -281,8 +281,14 @@ class MainActivity :
                             setOnLongClickListener { anchor ->
                                 android.widget.PopupMenu(this@MainActivity, anchor).apply {
                                     menu.add("Atualizar esta conta")
-                                    setOnMenuItemClickListener {
-                                        openSapo(account, forceReload = true)
+                                    menu.add("Estado da conta")
+                                    setOnMenuItemClickListener { item ->
+                                        if (item.title == "Estado da conta") {
+                                            android.app.AlertDialog.Builder(this@MainActivity)
+                                                .setTitle("Estado SAPO")
+                                                .setMessage(app.getSapoStatus(account.id))
+                                                .setPositiveButton("Fechar", null).show()
+                                        } else openSapo(account, forceReload = true)
                                         true
                                     }
                                     show()
