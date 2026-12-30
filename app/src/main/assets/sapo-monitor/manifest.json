@@ -1,7 +1,7 @@
 {
   "manifest_version": 2,
   "name": "Central de Emails - SAPO Monitor",
-  "version": "1.9",
+  "version": "1.10",
   "browser_specific_settings": {
     "gecko": {
       "id": "sapo-monitor@central-emails.local"
@@ -20,6 +20,7 @@
       ],
       "js": [
         "native-bridge.js",
+        "folder-focus.js",
         "content.js"
       ],
       "run_at": "document_end"

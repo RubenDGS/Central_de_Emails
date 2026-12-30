@@ -1,99 +1,87 @@
-# Validação da v0.9.19 — 28/12/2026
+# Validação da v0.9.20 — 30/12/2026
 
-## Âmbito
+Projeto completo, identificador pt.caixa6, versão 0.9.20, código 31,
+extensão SAPO 1.10. Login, contas, contexto autenticado, secrets de assinatura,
+ícone e leitor Gmail mantêm a configuração da v0.9.19.
 
-Projeto completo. Identificador pt.caixa6, versão 0.9.19, código 30,
-extensão SAPO 1.9. Mantém contas, contextos de login, configuração da assinatura
-GitHub, ícone, anexos SAPO e leitor Gmail das versões anteriores.
+## Alterações
 
-A v0.9.18 publicada no GitHub foi comparada com o pacote entregue: os ficheiros
-verificados coincidem. A presente revisão não parte da hipótese de upload errado.
-A causa exata da falha no telemóvel ainda não foi observada diretamente.
+1. Pré-visualização de anexos SAPO numa sessão separada, no mesmo contexto da
+   conta. O email não é substituído pelo documento. Há um botão nativo fixo
+   Fechar anexo e voltar ao email, fora do HTML/PDF. Voltar do Android e tocar
+   nos separadores também fecham o anexo. Fechar uma janela antiga não fecha uma
+   pré-visualização posterior nem interfere com outra conta.
+2. Fundo pastel original recuperado do histórico do próprio repositório, com as
+   folhagens e cores originais. A imagem foi incluída sem alterações, com nome
+   próprio em drawable-nodpi, e o recurso de fundo referencia essa imagem.
+   Origem: commit e35fa6b9db579faf29d4a3f697d1365a706b4fa1,
+   app/src/main/res/drawable/background_pastel.png.
+3. A janela Selecionar pasta mantém a lista visível e evita foco/teclado
+   automáticos na pesquisa. Tocar no campo permite escrever normalmente.
+   Navegação explícita por teclado e toque de acessibilidade são suportados.
+   A regra está limitada à pesquisa da janela de pastas; não altera a composição
+   nem os contactos, não apaga a pesquisa e repõe o estado original ao fechar.
 
-## Alterações nesta revisão
+## Preservação
 
-- Ligação persistente connectNative entre a extensão e o Android, em vez de
-  depender exclusivamente de pedidos sendNativeMessage isolados.
-- Cada pedido tem ID e confirmação de receção. Uma resposta que nunca chega
-  termina por timeout, liberta pedidos pendentes e permite nova ligação.
-- Respostas tardias de uma ligação antiga não resolvem pedidos da ligação nova.
-- Receção Android ligada à sessão real da conta e ao documento principal;
-  o separador selecionado não determina a origem da mensagem.
-- Início da extensão em document_end, sem esperar por imagens/publicidade que
-  mantenham o carregamento global da página pendente.
-- Primeira navegação e páginas de verificação aguardam a instalação da extensão
-  e o registo do recetor Android. Não há reload automático da página de leitura.
-- Estado da conta acessível mantendo premido um separador SAPO. Mostra versão,
-  host, ligações ativas, último contacto, última contagem confirmada e último alerta.
-  Não retém passwords, corpos de emails, endereços, tokens ou IDs de mensagens.
+Os ficheiros native-bridge.js, content.js e page-bridge.js da v0.9.19 são
+preservados byte a byte. A extensão acrescenta apenas folder-focus.js à lista de
+scripts e atualiza a versão. As políticas e os testes dos contadores, diário de
+mensagens e notificações mantêm-se, incluindo a exclusão do Lixo.
 
-## Regras preservadas
+Não foram adicionadas permissões Android nem alterados os identificadores das
+contas, o contexto dos logins ou as definições de assinatura GitHub. O visualizador
+mantém o download e o tratamento de ficheiros já existentes na aplicação.
 
-O contador usa apenas os não lidos da Entrada da própria conta. Lixo, Enviados,
-Rascunhos e Spam não são somados ao contador. As notificações usam apenas novas
-identidades de mensagens na Entrada e no Spam, com diário persistente para evitar
-repetições e alertas de movimentos. O Lixo é rejeitado também na entrega final.
-O primeiro estado completo inicializa mensagens antigas em silêncio.
+## Testes
 
-## Compilação e testes automáticos
+- 56 testes JavaScript: transporte, contadores/notificações SAPO e 8 novos
+  cenários da pesquisa de pastas. Incluem foco automático imediato, toque,
+  reabertura, campos de contactos, readonly original, marcação minificada e Tab.
+- 69 testes Kotlin: os 62 existentes e 7 cenários adicionais de propriedade das
+  pré-visualizações e controlo nativo de fecho. A interface de fecho é testada
+  nas APIs 28 e 35, incluindo um ecrã pequeno.
 
 - Debug e release completos: BUILD SUCCESSFUL, incluindo lint vital.
-- 62 testes Kotlin aprovados: política de notificações 8; entrega ao Android
-  simulado 14; progresso de verificações 4; contadores 6; sessões/contas 9;
-  anexos 5; leitor Gmail 14; estado seguro da conta 2.
-- 48 testes JavaScript aprovados: os 42 cenários existentes e 6 do novo transporte.
-  Incluem resposta pendente indefinidamente, timeout, reconexão, desconexão,
-  respostas tardias, confirmação de contagem e compatibilidade limitada por tempo.
-- APK release verificado como pt.caixa6, 0.9.19, código 30. Assinatura APK v2
-  validada com uma chave exclusiva dos testes, não distribuída neste ZIP.
-  O APK final continua a usar os secrets de assinatura existentes no GitHub.
-- Recursos JavaScript/manifest comparados byte a byte com os incluídos no APK.
+- APK verificado: pt.caixa6, 0.9.20, código 31, minSdk 26 e targetSdk 35.
+- Assinatura APK v2 validada com chave exclusiva dos testes. A chave não é
+  distribuída. A compilação GitHub continua a usar os secrets existentes.
+- Scripts finais comparados byte a byte com os incluídos no APK.
+- A imagem original foi comparada píxel a píxel com o recurso compilado do APK.
 - XML de recursos e integridade CRC do ZIP verificados.
-- Ficheiros do leitor Gmail, anexos, PNG do ícone, contas, manifesto Android,
-  dependências e workflow comparados com a v0.9.18: preservados, exceto a versão
-  da aplicação. O identificador Android continua pt.caixa6.
 
-## Integração com GeckoView real
+## Decisão de apresentação
 
-Foi instalado um APK de ensaio num emulador Android API 28 com GeckoView 137,
-a mesma versão do motor da aplicação, compilado para x86_64 para o emulador.
-O ensaio usa uma página local com mensagens e controladores sintéticos. Não usa
-contas, sessões autenticadas, credenciais nem conteúdo de emails do utilizador.
-O APK de ensaio, a página local e as permissões adicionais de ensaio não são
-incluídos no projeto entregue; a versão de produção mantém arm64-v8a e SAPO.
+A pré-visualização tem uma GeckoSession própria, mantendo a sessão do email
+intacta. A apresentação reutiliza o MESMO GeckoView que já troca as sessões
+entre contas, para evitar duas superfícies de desenho concorrentes. Fechar o
+anexo volta a associar a sessão original ao visualizador, sem carregar novamente
+o endereço do email. O botão de fecho é nativo e está fora do documento.
 
-Resultados observados no Android e no GeckoView reais:
+Num ensaio de integração com GeckoView 137 real num emulador Android API 28,
+um PDF sintético abriu numa sessão separada, com o cookie de autenticação de
+ensaio preservado. O objeto da sessão original manteve-se. O APK de ensaio usa
+x86_64 e uma página local; a versão entregue mantém arm64-v8a e o SAPO real.
+Não são incluídos no ZIP a página, APK, permissões ou URLs adicionais do ensaio.
 
-- Rita com Entrada 0 e Leonor com Entrada 1: contadores independentes corretos.
-- Repetido após atualização do APK de ensaio e arranque com um contador antigo
-  1 guardado na Rita. O estado confirmado da Entrada substituiu esse valor por
-  0; a Leonor continuou independente. A navegação só começou após instalar a
-  extensão e associar o recetor da sessão.
-- Lixo com contador 161: não acrescentado a nenhum separador.
-- Nova identidade na Entrada da Leonor: contador atualizado de 1 para 2.
-- NotificationManager registou exatamente uma notificação da Leonor, categoria
-  EMAIL, com a ação para abrir a conta de origem. Rita não notificou.
-- Verificações seguintes não voltaram a notificar a mesma mensagem.
-- A página continha uma imagem cujo pedido ficava pendente: o monitor comunicou
-  sem aguardar o fim desse carregamento.
+A repetição final dos gestos no emulador não foi contabilizada como teste
+aprovado: a atualização do APK de ensaio excedeu o tempo limite e o lançador do
+emulador apresentou bloqueios. A verificação do ficheiro instalado confirmou que
+não era o APK de ensaio final. Não se atribuem a esse ensaio resultados sobre a
+apresentação final. A compilação e os 125 testes automáticos finais passaram.
 
-Este ensaio valida a ligação extensão/GeckoView/Android com dados sintéticos.
-Não demonstra que a falha observada no SAPO autenticado do telemóvel esteja
-resolvida. O estado da conta permite localizar essa falha sem outra versão
-exclusivamente de diagnóstico.
+Os testes do controlo nativo de fecho executam as APIs 28/35 simuladas em JVM;
+os testes de propriedade das sessões usam JUnit. A confirmação dos gestos e da apresentação
+nas contas reais continua a ser feita no telemóvel do utilizador.
 
-## Instalação e verificação final
+## Instalação
 
-Carregar as pastas app e tests deste pacote na raiz do repositório, guardar um
-commit novo e iniciar Run workflow na branch main. O pacote completo também
-inclui o workflow e os ficheiros de raiz. Não usar Re-run de um commit antigo.
+Carregar app e tests na raiz do mesmo repositório e guardar um commit novo.
+Executar Actions → Compilar Central de Emails → Run workflow → main.
+Não usar Re-run de um commit antigo. Extrair o artefacto e instalar app-release.apk
+como atualização, sem desinstalar a app nem limpar dados.
 
-Instalar o APK como atualização, sem desinstalar a app nem limpar dados.
-Abrir Rita SAPO e Leonor SAPO para reconciliar os contadores. Se persistir uma
-contagem errada ou ausência de notificações, manter premido o separador dessa
-conta, abrir Estado da conta e registar a informação apresentada.
-
-O trabalho periódico mantém WorkManager de 15 minutos, sujeito à rede, bateria
-e agendamento do Android. Não foi implementado push instantâneo com a aplicação
-encerrada. Mantêm-se o aviso para permissões/canal bloqueados e as opções de
-silêncio/som escolhidas no Android.
+As verificações em segundo plano continuam sujeitas ao agendamento e às opções
+de rede/bateria do Android. Esta revisão não altera essa política. Os ensaios
+locais usam dados sintéticos; a validação nas contas autenticadas do utilizador
+continua a ser feita no telemóvel.

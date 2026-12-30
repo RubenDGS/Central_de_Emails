@@ -16,6 +16,7 @@ import android.widget.TextView
 import android.app.NotificationManager
 import android.provider.Settings
 import android.widget.LinearLayout
+import androidx.activity.OnBackPressedCallback
 import androidx.activity.ComponentActivity
 import androidx.activity.result.IntentSenderRequest
 import androidx.activity.result.contract.ActivityResultContracts
@@ -28,10 +29,15 @@ import org.mozilla.geckoview.GeckoView
 
 class MainActivity :
     ComponentActivity(),
-    Caixa6App.UnreadListener {
+    Caixa6App.UnreadListener,
+    Caixa6App.SapoPreviewListener {
 
     private lateinit var app: Caixa6App
     private lateinit var geckoView: GeckoView
+    private lateinit var previewPane: SapoPreviewPane
+    private val previewBack = object : OnBackPressedCallback(false) {
+        override fun handleOnBackPressed() { app.closeSapoPreview(app.selectedAccountId) }
+    }
     private lateinit var root: LinearLayout
     private lateinit var tabRow: LinearLayout
     private lateinit var contentHolder: LinearLayout
@@ -140,6 +146,7 @@ class MainActivity :
             this
         )
 
+        onBackPressedDispatcher.addCallback(this, previewBack)
         requestNotificationPermission()
 
         window.statusBarColor =
@@ -372,14 +379,14 @@ class MainActivity :
                     View.GONE
             }
 
-        contentHolder.addView(
-            geckoView,
-            LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT,
-                0,
-                1f
-            )
-        )
+        previewPane = SapoPreviewPane(this, geckoView) {
+            app.closeSapoPreview(app.selectedAccountId)
+        }.apply {
+            visibility = View.GONE
+            closeButton.visibility = View.GONE
+        }
+        contentHolder.addView(previewPane, LinearLayout.LayoutParams(
+            LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f))
 
         contentHolder.addView(
             gmailPanel,
@@ -438,11 +445,8 @@ class MainActivity :
             .getStringExtra(
                 "open_account"
             )
-            ?.let {
-                openAccountById(
-                    it
-                )
-            }
+            ?.let { openAccountById(it) }
+            ?: run { if (savedInstanceState != null) openAccountById(app.selectedAccountId) }
     }
 
     override fun onNewIntent(
@@ -490,8 +494,11 @@ class MainActivity :
         account: Account,
         forceReload: Boolean = false
     ) {
+        app.closeSapoPreview(app.selectedAccountId)
+        app.closeSapoPreview(account.id)
         gmailPanel.visibility =
             View.GONE
+        previewPane.visibility = View.VISIBLE
 
         geckoView.visibility =
             View.VISIBLE
@@ -555,6 +562,7 @@ class MainActivity :
     }
 
     private fun openGmail() {
+        app.closeSapoPreview(app.selectedAccountId)
         currentSession
             ?.let {
                 it.setFocused(
@@ -568,6 +576,8 @@ class MainActivity :
 
         geckoView.visibility =
             View.GONE
+        previewPane.visibility = View.GONE
+        previewBack.isEnabled = false
 
         gmailPanel.visibility =
             View.VISIBLE
@@ -686,6 +696,38 @@ class MainActivity :
             }
     }
 
+    override fun onSapoPreviewChanged(accountId: String) {
+        if (accountId == app.selectedAccountId) syncPreview()
+    }
+
+    private fun syncPreview() {
+        val sapo = app.selectedAccountId != "rita_gmail"
+        val page = if (sapo) app.getSapoPreview(app.selectedAccountId) else null
+        if (page != null && currentSession == null) {
+            currentSession = app.sessions[app.selectedAccountId]
+            currentSession?.let { sapoFilePicker.attach(it) }
+        }
+        val target = if (sapo) page ?: currentSession else null
+        // The same GeckoView already swaps sessions between account tabs.
+        // Reuse it for previews as well; keep the original mail session alive.
+        if (sapo && geckoView.session !== target) {
+            geckoView.session?.let { it.setFocused(false); it.setActive(false) }
+            if (geckoView.session != null) geckoView.releaseSession()
+            if (target != null) geckoView.setSession(target)
+        }
+        val preview = page != null
+        previewPane.closeButton.visibility = if (preview) View.VISIBLE else View.GONE
+        previewPane.visibility = if (sapo && target != null) View.VISIBLE else View.GONE
+        geckoView.visibility = if (sapo && target != null) View.VISIBLE else View.GONE
+        previewBack.isEnabled = preview
+        if (sapo) {
+            currentSession?.setFocused(!preview)
+            currentSession?.setActive(!preview)
+        }
+        page?.setActive(true)
+        page?.setFocused(true)
+    }
+
     override fun onUnreadChanged(
         accountId: String,
         count: Int
@@ -788,28 +830,17 @@ class MainActivity :
 
     override fun onResume() {
         super.onResume()
+        app.addPreviewListener(this)
 
         refreshAllButtons()
         refreshNotificationStatus()
 
-        if (
-            app.selectedAccountId !=
-            "rita_gmail"
-        ) {
-            currentSession
-                ?.let {
-                    it.setActive(
-                        true
-                    )
-
-                    it.setFocused(
-                        true
-                    )
-                }
-        }
+        syncPreview()
     }
 
     override fun onPause() {
+        app.removePreviewListener(this)
+        geckoView.session?.setFocused(false)
         currentSession
             ?.setFocused(
                 false
@@ -819,6 +850,9 @@ class MainActivity :
     }
 
     override fun onDestroy() {
+        app.removePreviewListener(this)
+        previewBack.isEnabled = false
+        if (geckoView.session != null) geckoView.releaseSession()
         sapoFilePicker.close()
         app.removeUnreadListener(
             this

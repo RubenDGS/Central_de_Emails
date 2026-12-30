@@ -1,7 +1,7 @@
-# Central de Emails — v0.9.19 — ligação SAPO e estado da conta
+# Central de Emails — v0.9.20 — anexos, fundo e pesquisa de pastas
 
 Projeto Android completo para carregar no repositório existente.
-Identificador: **pt.caixa6**. Versão: **0.9.19**. Código de versão: **30**.
+Identificador: **pt.caixa6**. Versão: **0.9.20**. Código de versão: **31**.
 
 ## Carregar no GitHub
 
@@ -178,3 +178,24 @@ ou identificadores de mensagens.
 Esta revisão inclui todas as alterações anteriores. Instalar o APK como
 atualização, sem desinstalar a app nem limpar dados. Não é necessário instalar
 as versões intermédias.
+
+
+## Anexos e apresentação na v0.9.20
+
+- As novas janelas internas do SAPO (incluindo pré-visualizações de anexos) usam
+  uma página separada com o mesmo contexto autenticado da conta. O email original
+  continua aberto, com o seu estado e posição preservados.
+- Botão nativo fixo **Fechar anexo e voltar ao email**, acima do documento.
+  O botão Voltar do Android também fecha a pré-visualização. Tocar num separador
+  fecha o anexo antes de mostrar a conta, incluindo o separador da própria conta.
+- Download continua disponível no visualizador; as respostas de download mantêm
+  o tratamento Android já existente.
+- Fundo pastel original recuperado do histórico do próprio repositório, com as
+  folhagens e cores originais. A imagem está incluída como recurso próprio com
+  nome único, sem depender de ficheiros antigos que tenham ficado no GitHub.
+- Ao escolher Mover, a janela Selecionar pasta mostra a lista sem abrir o teclado.
+  Tocar em Pesquisar ativa normalmente a escrita. A pesquisa de contactos e os
+  campos da composição de emails não são alterados por esta regra.
+
+Esta versão inclui a ligação SAPO e as políticas da v0.9.19. Carregar app e tests,
+compilar num commit novo e instalar como atualização, sem limpar dados.

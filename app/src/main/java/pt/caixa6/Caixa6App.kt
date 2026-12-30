@@ -69,6 +69,77 @@ class Caixa6App : Application(), Configuration.Provider {
                 .setMinimumLoggingLevel(Log.INFO)
                 .build()
 
+    interface SapoPreviewListener {
+        fun onSapoPreviewChanged(accountId: String)
+    }
+    private val sapoPreviews = SapoPreviewSessions<GeckoSession>()
+    private val previewListeners = mutableSetOf<SapoPreviewListener>()
+    fun addPreviewListener(listener: SapoPreviewListener) { previewListeners.add(listener) }
+    fun removePreviewListener(listener: SapoPreviewListener) { previewListeners.remove(listener) }
+    fun getSapoPreview(accountId: String): GeckoSession? = sapoPreviews.get(accountId)
+    fun closeSapoPreview(accountId: String, expected: GeckoSession? = null) {
+        val page = sapoPreviews.take(accountId, expected) ?: return
+        // Detach its view before closing Gecko; the mail session is untouched.
+        previewListeners.toList().forEach { it.onSapoPreviewChanged(accountId) }
+        page.setFocused(false)
+        page.setActive(false)
+        if (page.isOpen) page.close()
+    }
+
+    private fun isInternalSapoWindow(uri: String): Boolean {
+        if (uri == "about:blank") return true
+        val parsed = try { Uri.parse(if (uri.startsWith("blob:")) uri.removePrefix("blob:") else uri) }
+            catch (_: Exception) { return false }
+        val host = parsed.host?.lowercase() ?: return false
+        return parsed.scheme in setOf("http", "https") &&
+            (host == "mail.sapo.pt" || host.endsWith(".sapo.pt"))
+    }
+
+    private fun createSapoPreview(accountId: String): GeckoSession {
+        // onNewSession requires a NEW, UNOPENED session. Gecko opens it with
+        // the opener's runtime and loads the requested URI itself.
+        val page = GeckoSession(GeckoSessionSettings.Builder()
+            .contextId("central-emails-$accountId")
+            .userAgentMode(GeckoSessionSettings.USER_AGENT_MODE_MOBILE).build())
+        page.setContentDelegate(object : GeckoSession.ContentDelegate {
+            override fun onCloseRequest(session: GeckoSession) { closeSapoPreview(accountId, session) }
+            override fun onCrash(session: GeckoSession) { closeSapoPreview(accountId, session) }
+            override fun onKill(session: GeckoSession) { closeSapoPreview(accountId, session) }
+            override fun onExternalResponse(session: GeckoSession, response: WebResponse) { saveSapoDownload(response) }
+        })
+        page.setNavigationDelegate(object : GeckoSession.NavigationDelegate {
+            override fun onLoadRequest(session: GeckoSession,
+                request: GeckoSession.NavigationDelegate.LoadRequest): GeckoResult<AllowOrDeny>? {
+                val scheme = Uri.parse(request.uri).scheme?.lowercase()
+                if (scheme in setOf("mailto", "tel")) {
+                    openExternalUri(request.uri)
+                    return GeckoResult.fromValue(AllowOrDeny.DENY)
+                }
+                if (request.target == GeckoSession.NavigationDelegate.TARGET_WINDOW_NEW) {
+                    if (isInternalSapoWindow(request.uri)) session.loadUri(request.uri)
+                    else openExternalUri(request.uri)
+                    return GeckoResult.fromValue(AllowOrDeny.DENY)
+                }
+                return null
+            }
+        })
+        val previous = sapoPreviews.put(accountId, page)
+        // GeckoResult listeners may themselves be queued. Attaching an unopened
+        // session to a GeckoView could open a second runtime and break the popup.
+        fun showWhenOpened(attempt: Int = 0) {
+            if (!page.isOpen) {
+                if (attempt < 600) handler.postDelayed({ showWhenOpened(attempt + 1) }, 50)
+                else closeSapoPreview(accountId, page)
+                return
+            }
+            if (sapoPreviews.get(accountId) !== page) { page.close();return }
+            previewListeners.toList().forEach { it.onSapoPreviewChanged(accountId) }
+            if (previous?.isOpen == true) previous.close()
+        }
+        handler.post { showWhenOpened() }
+        return page
+    }
+
     private var runtime: GeckoRuntime? = null
     private var sapoExtension: WebExtension? = null
     private var sapoInstallationFailed = false
@@ -371,28 +442,8 @@ class Caixa6App : Application(), Configuration.Provider {
                         )
                     }
 
-                    /*
-                     * A pré-visualização de anexos do SAPO usa frequentemente
-                     * target=_blank/window.open e URLs internas /v7/imp/...
-                     * Se mandarmos essa URL para o Chrome perde o contexto
-                     * autenticado e aparece 404. Mantemos URLs mail.sapo.pt
-                     * dentro da MESMA GeckoSession.
-                     */
-                    if (
-                        request.target ==
-                            GeckoSession.NavigationDelegate.TARGET_WINDOW_NEW &&
-                        (
-                            host == "mail.sapo.pt" ||
-                            host?.endsWith(".sapo.pt") == true
-                            )
-                    ) {
-                        session.loadUri(uri)
-
-                        return GeckoResult.fromValue(
-                            AllowOrDeny.DENY
-                        )
-                    }
-
+                    // Let Gecko request a separate preview session for internal
+                    // new windows. Never navigate the email's existing page here.
                     return null
                 }
 
@@ -400,28 +451,10 @@ class Caixa6App : Application(), Configuration.Provider {
                     session: GeckoSession,
                     uri: String
                 ): GeckoResult<GeckoSession>? {
-                    if (background) return null
+                    if (background || selectedAccountId != account.id) return null
 
-                    val host =
-                        try {
-                            Uri.parse(uri)
-                                .host
-                                ?.lowercase()
-                        } catch (_: Exception) {
-                            null
-                        }
-
-                    /*
-                     * Como salvaguarda, uma URL interna SAPO nunca é enviada
-                     * para um navegador externo. O caso normal já é tratado
-                     * em onLoadRequest.
-                     */
-                    if (
-                        host == "mail.sapo.pt" ||
-                        host?.endsWith(".sapo.pt") == true
-                    ) {
-                        session.loadUri(uri)
-                        return null
+                    if (isInternalSapoWindow(uri) && sapoSessions.owns(account.id, session)) {
+                        return GeckoResult.fromValue(createSapoPreview(account.id))
                     }
 
                     openExternalUri(uri)
